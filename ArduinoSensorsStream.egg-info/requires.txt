@@ -1,0 +1,12 @@
+paramiko>=3.0
+pyzmq>=25.0
+prometheus-client>=0.17
+pyfirmata2>=2.4
+click>=8.0
+
+[:python_version < "3.11"]
+tomli>=2.0
+
+[dev]
+pytest>=7.0
+pytest-mock>=3.0

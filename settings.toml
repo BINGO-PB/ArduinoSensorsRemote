@@ -1,0 +1,69 @@
+# ArduinoSensorsStream configuration file
+
+[arduino]
+# arduino-cli board FQBN (Fully Qualified Board Name)
+fqbn = "arduino:avr:uno"
+# Serial port the Arduino is connected to on the Raspberry Pi
+port = "/dev/ttyUSB0"
+# Baud rate for serial communication
+baud_rate = 57600
+# Path to the arduino-cli executable (leave empty to use PATH)
+cli_path = ""
+# Extra libraries to install via arduino-cli
+libraries = ["Firmata"]
+
+[raspberry]
+# Hostname or IP of the Raspberry Pi
+host = "raspberrypi.local"
+# SSH port
+ssh_port = 22
+# SSH user
+user = "pi"
+# Path to SSH private key (leave empty to use SSH agent)
+ssh_key = ""
+# Remote directory where the payload will be deployed
+remote_dir = "/home/pi/arduino_sensors_stream"
+# OS image type: "debian" or "ubuntu"
+image_type = "debian"
+# Accept unknown SSH host keys automatically (insecure; enable only in trusted networks)
+auto_add_host_key = false
+
+[sensors]
+# List of active sensors
+active = ["dht11", "ina3221"]
+
+[sensors.dht11]
+# DHT11 sensor model identifier
+model = "DHT11"
+# Arduino digital pin the DHT11 data line is connected to
+pin = 4
+# Sampling interval in seconds
+interval = 2.0
+
+[sensors.ina3221]
+# INA3221 sensor model identifier
+model = "INA3221"
+# I2C address (default: 0x40)
+i2c_address = 0x40
+# Channels to read (1, 2, 3)
+channels = [1, 2, 3]
+# Shunt resistance in Ohms per channel
+shunt_resistance = [0.1, 0.1, 0.1]
+# Sampling interval in seconds
+interval = 1.0
+
+[streaming]
+# Protocol: "zmq" or "tcp"
+protocol = "zmq"
+# Address to bind/connect the stream
+address = "tcp://0.0.0.0:5555"
+# Topic prefix for ZMQ pub/sub
+topic = "sensors"
+
+[metrics]
+# Prometheus metrics HTTP server port
+port = 9090
+# Metrics endpoint path
+path = "/metrics"
+# Enable health check endpoint
+healthcheck = true
