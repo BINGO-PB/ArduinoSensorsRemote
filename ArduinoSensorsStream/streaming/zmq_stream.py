@@ -113,6 +113,5 @@ class ZMQSubscriber:
                     self._callback(body)
             except zmq.Again:
                 time.sleep(0.005)
-                pass
             except zmq.ZMQError:
                 break
