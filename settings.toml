@@ -15,6 +15,7 @@ libraries = ["Firmata"]
 [raspberry]
 # Hostname or IP of the Raspberry Pi
 host = "raspberrypi.local"
+# host = "192.168.0.50"
 # SSH port
 ssh_port = 22
 # SSH user
@@ -43,7 +44,7 @@ interval = 2.0
 [sensors.ina3221]
 # INA3221 sensor model identifier
 model = "INA3221"
-# I2C address (default: 0x40)
+# I2C address (default: 0x40) ou (defaut: 0x27)
 i2c_address = 0x40
 # Channels to read (1, 2, 3)
 channels = [1, 2, 3]
