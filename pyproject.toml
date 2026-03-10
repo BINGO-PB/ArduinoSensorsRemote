@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ArduinoSensorsStream"
+version = "0.1.0"
+description = "Deploy and stream sensor data from Arduino via Raspberry Pi to a remote server."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = [
+    "tomli>=2.0; python_version<'3.11'",
+    "paramiko>=3.0",
+    "pyzmq>=25.0",
+    "prometheus-client>=0.17",
+    "pyfirmata2>=2.4",
+    "click>=8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-mock>=3.0",
+]
+
+[project.scripts]
+arduino-sensors-stream = "ArduinoSensorsStream.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ArduinoSensorsStream*"]
