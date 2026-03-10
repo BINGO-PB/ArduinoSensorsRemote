@@ -23,10 +23,6 @@ user = "pi"
 ssh_key = ""
 # Remote directory where the payload will be deployed
 remote_dir = "/home/pi/arduino_sensors_stream"
-# OS image type: "debian" or "ubuntu"
-image_type = "debian"
-# Accept unknown SSH host keys automatically (insecure; enable only in trusted networks)
-auto_add_host_key = false
 
 [sensors]
 # List of active sensors

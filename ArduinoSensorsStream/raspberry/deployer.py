@@ -30,7 +30,6 @@ class RaspberryDeployer:
         self.user: str = config.get("user", "pi")
         self.ssh_key: str = config.get("ssh_key", "")
         self.remote_dir: str = config.get("remote_dir", "/home/pi/arduino_sensors_stream")
-        self._auto_add_host_key: bool = bool(config.get("auto_add_host_key", False))
         self._client: paramiko.SSHClient | None = None
 
     # ------------------------------------------------------------------
@@ -53,10 +52,7 @@ class RaspberryDeployer:
         logger.info("Connecting to %s@%s:%d", self.user, self.host, self.port)
         client = paramiko.SSHClient()
         client.load_system_host_keys()
-        if self._auto_add_host_key:
-            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        else:
-            client.set_missing_host_key_policy(paramiko.RejectPolicy())
+        client.set_missing_host_key_policy(paramiko.RejectPolicy())
         connect_kwargs: dict[str, Any] = {
             "hostname": self.host,
             "port": self.port,

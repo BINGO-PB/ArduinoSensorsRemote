@@ -8,6 +8,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+_BIT_ONE_THRESHOLD_S = 28e-6  # DHT11 bit HIGH duration threshold: >28 µs means bit=1
+
 
 class DHT11Reader:
     """Read temperature and humidity from a DHT11 sensor via pyfirmata2.
@@ -76,7 +78,7 @@ class DHT11Reader:
         self._pin = self._board.get_pin(f"d:{self._pin_number}:i")
         time.sleep(0.00004)  # wait for sensor response (40 µs)
 
-_BIT_ONE_THRESHOLD_S = 28e-6  # DHT11 bit HIGH duration threshold: >28 µs means bit=1
+        bits: list[int] = []
         for _ in range(40):
             # Wait for HIGH
             timeout = time.monotonic() + 0.001
