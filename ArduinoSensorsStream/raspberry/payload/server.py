@@ -1,7 +1,7 @@
 """Payload server – runs on the Raspberry Pi.
 
 Reads sensor data from an Arduino via pyfirmata2 and streams readings
-to the main computer using ZMQ or TCP.
+to the main computer using TCP.
 
 Usage::
 
@@ -34,7 +34,6 @@ except ImportError:
 from ArduinoSensorsStream.config.settings import load_settings
 from ArduinoSensorsStream.raspberry.payload.sensors.dht11 import DHT11Reader
 from ArduinoSensorsStream.raspberry.payload.sensors.ina3221 import INA3221Reader
-from ArduinoSensorsStream.streaming.zmq_stream import ZMQPublisher
 from ArduinoSensorsStream.streaming.tcp_stream import TCPPublisher
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -61,32 +60,53 @@ class PayloadServer:
 
     def start(self) -> None:
         """Connect to Arduino, initialise sensors, and start streaming."""
-        arduino_cfg = self._config["arduino"]
-        port = arduino_cfg.get("port", "/dev/ttyUSB0")
-        baud = int(arduino_cfg.get("baud_rate", 57600))
 
-        if pyfirmata2 is None:
-            raise RuntimeError(
-                "pyfirmata2 is not installed. "
-                "Install it with: pip install pyfirmata2"
-            )
+        try:
+            arduino_cfg = self._config["arduino"]
+            port = arduino_cfg.get("port", "/dev/ttyUSB0")
+            baud = int(arduino_cfg.get("baud_rate", 57600))
 
-        logger.info("Connecting to Arduino on %s at %d baud …", port, baud)
-        self._board = pyfirmata2.Arduino(port, baudrate=baud)
-        # Start the iterator thread so pin.read() returns up-to-date values
-        it = pyfirmata2.util.Iterator(self._board)
-        it.start()
-        logger.info("Arduino connected.")
+            if pyfirmata2 is None:
+                raise RuntimeError(
+                    "pyfirmata2 is not installed. "
+                    "Install it with: pip install pyfirmata2"
+                )
+        
+            logger.info("Connecting to Arduino on %s at %d baud …", port, baud)
+            self._board = pyfirmata2.Arduino(port, baudrate=baud)
+            # Start the iterator thread so pin.read() returns up-to-date values
+            it = pyfirmata2.util.Iterator(self._board)
+            it.start()
+            logger.info("Arduino connected.")
 
-        self._init_sensors()
-        self._init_publisher()
+            self._init_sensors()
+            self._init_publisher()
 
-        self._running = True
-        self._loop()
+            self._running = True
+            self._loop()
 
+        finally:
+            self._cleanup()
     def stop(self) -> None:
         """Stop the streaming loop."""
         self._running = False
+
+    def _cleanup(self) -> None:
+        """Cleanup publisher + board (safe to call multiple times)."""
+        try:
+            if self._publisher:
+                self._publisher.stop()
+        except Exception as exc:
+            logger.warning("Error stopping publisher: %s", exc)
+        finally:
+            self._publisher = None
+        try:
+            if self._board:
+                self._board.exit()
+        except Exception as exc:
+            logger.warning("Error closing board: %s", exc)
+        finally:
+            self._board = None
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -107,36 +127,36 @@ class PayloadServer:
 
     def _init_publisher(self) -> None:
         streaming_cfg = self._config.get("streaming", {})
-        protocol = streaming_cfg.get("protocol", "zmq")
-        address = streaming_cfg.get("address", "tcp://0.0.0.0:5555")
-        topic = streaming_cfg.get("topic", "sensors")
+        address = streaming_cfg.get("address", "tcp://0.0.0.0:5556")
 
-        if protocol == "zmq":
-            self._publisher = ZMQPublisher(address=address, topic=topic)
-        else:
-            self._publisher = TCPPublisher(address=address)
+        self._publisher = TCPPublisher(address=address)
         self._publisher.start()
-        logger.info("Publisher started (%s) on %s.", protocol, address)
+        logger.info("Publisher started (tcp) on %s.", address)
 
     def _loop(self) -> None:
         logger.info("Streaming sensor data … (Ctrl-C to stop)")
         while self._running:
             for sensor in self._sensors:
-                reading = sensor.read()
-                reading["timestamp"] = time.time()
-                payload = json.dumps(reading)
-                self._publisher.publish(payload)
-                logger.debug("Published: %s", payload)
-            # Use the minimum interval across active sensors
-            intervals = [getattr(s, "interval", 1.0) for s in self._sensors]
-            time.sleep(min(intervals) if intervals else 1.0)
+                if not self._running:
+                    break
+                try:
+                    reading = sensor.read()
+                    reading["timestamp"] = time.time()
+                    payload = json.dumps(reading)
+                    self._publisher.publish(payload)
+                    logger.debug("Published: %s", payload)
+                except Exception as exc:
+                    logger.warning("Sensor/publish error: %s", exc)
+            # Use the minimum intervalo across active sensors
+            intervals = [getattr(s, "intervalo", 1.0) for s in self._sensors]
 
-        if self._publisher:
-            self._publisher.stop()
-        if self._board:
-            self._board.exit()
+            sleep_s = min(intervals) if intervals else 1.0
+            # Sleep in short chunks so stop() takes effect quickly
+            end = time.monotonic() + sleep_s
+            while self._running and time.monotonic() < end:
+                time.sleep(0.1)
+        
         logger.info("Payload server stopped.")
-
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -148,7 +168,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Path to settings.toml (default: auto-discover).",
     )
     return parser.parse_args(argv)
-
 
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)

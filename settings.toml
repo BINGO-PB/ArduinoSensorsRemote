@@ -50,12 +50,10 @@ shunt_resistance = [0.1, 0.1, 0.1]
 interval = 1.0
 
 [streaming]
-# Protocol: "zmq" or "tcp"
-protocol = "zmq"
+# Protocol: "tcp"
+protocol = "tcp"
 # Address to bind/connect the stream
-address = "tcp://0.0.0.0:5555"
-# Topic prefix for ZMQ pub/sub
-topic = "sensors"
+address = "tcp://0.0.0.0:5556"
 
 [metrics]
 # Prometheus metrics HTTP server port

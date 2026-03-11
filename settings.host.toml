@@ -1,0 +1,41 @@
+# Config usado no Host (Ubuntu) para o comando `listen`
+
+[arduino]
+fqbn = "arduino:avr:uno"
+port = "/dev/ttyUSB0"
+baud_rate = 57600
+cli_path = ""
+libraries = ["Firmata"]
+
+[raspberry]
+host = "raspberrypi.local"
+ssh_port = 22
+user = "pi"
+ssh_key = ""
+remote_dir = "/home/pi/arduino_sensors_stream"
+image_type = "debian"
+auto_add_host_key = false
+
+[sensors]
+active = ["dht11", "ina3221"]
+
+[sensors.dht11]
+model = "DHT11"
+pin = 4
+interval = 2.0
+
+[sensors.ina3221]
+model = "INA3221"
+i2c_address = 0x40
+channels = [1, 2, 3]
+shunt_resistance = [0.1, 0.1, 0.1]
+interval = 1.0
+
+[streaming]
+protocol = "tcp"
+address = "tcp://192.168.1.100:5556"
+
+[metrics]
+port = 9090
+path = "/metrics"
+healthcheck = true

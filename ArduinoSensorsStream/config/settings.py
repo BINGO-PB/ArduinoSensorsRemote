@@ -60,10 +60,10 @@ def _validate(config: dict[str, Any]) -> None:
         if section not in config:
             raise ValueError(f"Missing required configuration section: [{section}]")
 
-    streaming_protocol = config.get("streaming", {}).get("protocol", "")
-    if streaming_protocol not in ("zmq", "tcp"):
+    streaming_protocol = config.get("streaming", {}).get("protocol", "tcp")
+    if streaming_protocol != "tcp":
         raise ValueError(
-            f"streaming.protocol must be 'zmq' or 'tcp', got '{streaming_protocol}'"
+            f"streaming.protocol must be 'tcp' (zmq no longer supported), got '{streaming_protocol}'"
         )
 
     active_sensors = config.get("sensors", {}).get("active", [])

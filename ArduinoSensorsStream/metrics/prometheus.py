@@ -79,9 +79,9 @@ class MetricsServer:
         if sensor == "DHT11":
             temp = reading.get("temperature_c")
             hum = reading.get("humidity_pct")
-            if temp is not None:
+            if temp != None:
                 self._temperature.labels(sensor=sensor).set(temp)
-            if hum is not None:
+            if hum != None:
                 self._humidity.labels(sensor=sensor).set(hum)
 
         elif sensor == "INA3221":
@@ -91,9 +91,9 @@ class MetricsServer:
                     continue
                 bus_v = ch_data.get("bus_voltage_v")
                 current = ch_data.get("current_a")
-                if bus_v is not None:
+                if bus_v != None:
                     self._bus_voltage.labels(sensor=sensor, channel=str(ch)).set(bus_v)
-                if current is not None:
+                if current != None:
                     self._current.labels(sensor=sensor, channel=str(ch)).set(current)
 
     def set_up(self, value: bool) -> None:

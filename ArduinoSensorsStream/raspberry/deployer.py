@@ -92,7 +92,7 @@ class RaspberryDeployer:
                 f"cd {self.remote_dir} && tar -xzf payload.tar.gz && rm payload.tar.gz"
             )
             self._exec(
-                f"pip3 install --quiet pyfirmata2 pyzmq prometheus-client",
+                f"pip3 install --quiet pyfirmata2 prometheus-client",
             )
             logger.info("Payload deployed to %s:%s", self.host, self.remote_dir)
         finally:
