@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import socket
 import threading
@@ -54,7 +55,16 @@ class TCPPublisher:
         Args:
             message: UTF-8 sensor reading string (JSON).
         """
-        data = (message + "\n").encode(_ENCODING)
+        # Validate and normalize to JSON to guarantee the wire format is JSON.
+        try:
+            obj = json.loads(message)
+        except json.JSONDecodeError:
+            logger.warning("Dropping non-JSON message in TCPPublisher.publish(): %r", message)
+            return
+
+        json_line = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+        data = (json_line + "\n").encode(_ENCODING)
+
         with self._lock:
             dead: list[socket.socket] = []
             for client in self._clients:

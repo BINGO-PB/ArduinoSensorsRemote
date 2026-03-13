@@ -14,16 +14,16 @@ libraries = ["Firmata"]
 
 [raspberry]
 # Hostname or IP of the Raspberry Pi
-host = "raspberrypi.local"
+host = "192.168.10.2"
 # host = "192.168.0.50"
 # SSH port
 ssh_port = 22
 # SSH user
-user = "pi"
+user = "uirapuru"
 # Path to SSH private key (leave empty to use SSH agent)
 ssh_key = ""
 # Remote directory where the payload will be deployed
-remote_dir = "/home/pi/arduino_sensors_stream"
+remote_dir = "/home/uirapuru/arduino_sensors_stream"
 
 [sensors]
 # List of active sensors

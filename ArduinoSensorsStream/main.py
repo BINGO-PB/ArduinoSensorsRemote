@@ -61,3 +61,13 @@ class SensorStreamApp:
             logger.debug("Received reading: %s", reading)
         except json.JSONDecodeError as exc:
             logger.warning("Invalid JSON message received: %s (%s)", message, exc)
+   
+    def _handle_message(self, message: str) -> None:
+        try:
+            reading: dict[str, Any] = json.loads(message)
+            self._metrics.record_reading(reading)
+            logger.debug("Received reading: %s", reading)
+        except json.JSONDecodeError as exc:
+            logger.warning("Invalid JSON message received: %s (%s)", message, exc)
+        except Exception:
+            logger.exception("Error processing message: %r", message)

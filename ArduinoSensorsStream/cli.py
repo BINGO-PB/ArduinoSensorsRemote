@@ -23,7 +23,6 @@ _CONFIG_OPTION = click.option(
     help="Path to settings.toml (default: auto-discover).",
 )
 
-
 @click.group()
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
 def main(verbose: bool) -> None:
@@ -34,7 +33,6 @@ def main(verbose: bool) -> None:
         format="%(asctime)s %(levelname)-8s %(name)s: %(message)s",
         stream=sys.stderr,
     )
-
 
 @main.command("deploy-arduino")
 @_CONFIG_OPTION
@@ -65,12 +63,16 @@ def deploy_raspberry(config: Optional[str]) -> None:
         if (Path.cwd() / "settings.toml").exists()
         else DEFAULT_SETTINGS_PATH
     )
+    
+    click.echo(f"Using settings: {settings_path}")
+
     settings_content = settings_path.read_text()
+    if not settings_content.endswith("\n"):
+        settings_content += "\n"
     with RaspberryDeployer(cfg["raspberry"]) as deployer:
         deployer.deploy_payload()
         deployer.start_server(settings_content)
     click.echo("Raspberry Pi deploy complete and server started.")
-
 
 @main.command("stop-raspberry")
 @_CONFIG_OPTION
@@ -100,3 +102,6 @@ def listen(config: Optional[str]) -> None:
 
     # Block until a signal arrives
     signal.pause()
+
+if __name__ == "__main__":
+    main()
