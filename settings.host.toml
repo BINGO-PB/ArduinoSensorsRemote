@@ -1,4 +1,4 @@
-# Config usado no Host (Ubuntu) para o comando `listen`
+# Config usado no HOST (Ubuntu) para receber via TCP e expor métricas
 
 [arduino]
 fqbn = "arduino:avr:uno"
@@ -8,13 +8,11 @@ cli_path = ""
 libraries = ["Firmata"]
 
 [raspberry]
-host = "raspberrypi.local"
+host = "192.168.10.2"
 ssh_port = 22
-user = "pi"
+user = "uirapuru"
 ssh_key = ""
-remote_dir = "/home/pi/arduino_sensors_stream"
-image_type = "debian"
-auto_add_host_key = false
+remote_dir = "/home/uirapuru/arduino_sensors_stream"
 
 [sensors]
 active = ["dht11", "ina3221"]
@@ -33,7 +31,8 @@ interval = 1.0
 
 [streaming]
 protocol = "tcp"
-address = "tcp://192.168.1.100:5556"
+# aqui é CONNECT do Ubuntu -> Raspberry
+address = "tcp://192.168.10.2:5556"
 
 [metrics]
 port = 9090
