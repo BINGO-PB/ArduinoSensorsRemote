@@ -103,7 +103,7 @@ class LocalRecorder:
         self._pending = 0
         self._last_flush = 0.0
         self._last_meta = 0.0
-        self._last_space_check = 0.0
+        self._last_space_check = float("-inf")
         self._space_ok = True
         self._warned_space = False
 
@@ -296,10 +296,11 @@ class LocalRecorder:
         if self._min_free_mb <= 0 or self._base is None:
             return True
         now = time.monotonic()
-        if self._space_ok and (now - self._last_space_check) < _SPACE_CHECK_INTERVAL_S:
-            return True
-        if not self._space_ok and (now - self._last_space_check) < _SPACE_CHECK_INTERVAL_S:
-            return False
+        if self._last_space_check > 0:
+            if self._space_ok and (now - self._last_space_check) < _SPACE_CHECK_INTERVAL_S:
+                return True
+            if not self._space_ok and (now - self._last_space_check) < _SPACE_CHECK_INTERVAL_S:
+                return False
         self._last_space_check = now
 
         try:
