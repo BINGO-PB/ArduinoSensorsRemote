@@ -1,0 +1,799 @@
+%=====================================================================
+%  Relatório da 4ª medição — LNA WBA0913AS no caso do BINGO
+%
+%  Compilação:
+%    pdflatex relatorio_4medicao.tex
+%    pdflatex relatorio_4medicao.tex   (2x para sumário e referências)
+%  ou
+%    latexmk -pdf relatorio_4medicao.tex
+%
+%  No Overleaf: enviar este arquivo e a pasta figuras/ (PDFs gerados em
+%  out/pos_processamento_4medicao/figuras/ pelo notebook
+%  pos_processamento_LNA_4medicao.ipynb).
+%=====================================================================
+\documentclass[a4paper,11pt]{article}
+
+%------------------------- Codificação / idioma ----------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[brazilian]{babel}
+
+%------------------------- Layout -----------------------------------
+\usepackage[a4paper,top=2.4cm,bottom=2.4cm,left=2.5cm,right=2.5cm]{geometry}
+\usepackage{parskip}
+\usepackage{enumitem}
+\setlist[itemize]{itemsep=1pt,topsep=2pt,parsep=0pt}
+\setlist[enumerate]{itemsep=1pt,topsep=2pt,parsep=0pt}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf,skip=4pt}
+\usepackage{float}
+\usepackage{microtype}
+
+%------------------------- Unidades --------------------------------
+\usepackage{siunitx}
+\sisetup{output-decimal-marker={.},group-separator={.},group-minimum-digits=4}
+
+%------------------------- Tabelas ----------------------------------
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage[table]{xcolor}
+
+%------------------------- Gráficos --------------------------------
+\usepackage{graphicx}
+
+%------------------------- Links ------------------------------------
+\usepackage[colorlinks=true,
+            linkcolor=blue!55!black,
+            citecolor=blue!55!black,
+            urlcolor=blue!55!black]{hyperref}
+
+\definecolor{alerta}{RGB}{150,30,30}
+\newcommand{\destaque}[1]{\textbf{\color{alerta}#1}}
+
+\title{\textbf{Quarta medição do LNA WBA0913AS}\\[0.3em]
+       \large Análise elétrica, térmica e da integridade da aquisição\\[0.3em]
+       \normalsize Caso do radiotelescópio BINGO --- BINGO-Uirapuru (UFCG)}
+\author{Equipe de Instrumentação --- BINGO-Uirapuru}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Este relatório analisa 3\,252 amostras cruas do sensor \texttt{lna\_case},
+gravadas entre 22/10/2026 13:51 e 23/10/2026 13:42 (23,8 h), sem nenhuma média
+entre leituras. Confrontadas com o datasheet do WanTcom WBA0913AS, as medições
+mostram um amplificador operando \emph{dentro} das especificações elétricas, mas
+em \textbf{duas condições térmicas muito distintas}: a madrugada, com o caso a
+\SI{30}{\celsius} e \SI{4.81}{\volt} no barramento, e a tarde, com o caso a
+\SI{43}{\celsius} e o barramento em \SI{4.74}{\volt}. A queda de tensão não tem
+origem no LNA: ela acompanha a temperatura do ar dentro do case
+($r=-0{,}90$ contra o rail de \SI{5}{\volt} medido pelo próprio Arduino) e
+coincide com \emph{undervoltage} e \emph{throttling} ativos no Raspberry Pi em
+\SI{43.5}{\percent} das amostras. No mesmo período, o Pi perde \SI{12.6}{\percent}
+das amostras que o Arduino enviou, e as lacunas se concentram acima de
+\SI{38}{\celsius}: abaixo de \SI{34}{\celsius} não se perdeu uma única leitura.
+Conclui-se que o limite desta campanha não é o LNA, e sim a \textbf{alimentação
+e o condicionamento térmico do conjunto}.
+\end{abstract}
+
+\tableofcontents
+
+%=====================================================================
+\section{Introdução}
+%=====================================================================
+
+O amplificador de baixo ruído (LNA) do receptor do BINGO-Uirapuru é um
+WanTcom \textbf{WBA0913AS} (0,9--1,3\,GHz, banda utilizável de 0,5--1,6\,GHz),
+alojado em um case metálico cuja temperatura é monitorada por um DHT11. O
+objetivo da instrumentação é responder a uma pergunta prática: \emph{o
+amplificador está operando no ponto em que o fabricante garante ganho, figura de
+ruído e linearidade?}
+
+O sistema não mede RF. Mede o \textbf{ponto de polarização} do LNA (tensão de
+barramento e corrente de dreno, via INA3221) e a \textbf{temperatura do case}
+(DHT11), além de registrar o estado dos dois computadores envolvidos --- o
+Raspberry Pi que faz a aquisição e o Arduino que lê os sensores. Este relatório
+explora as três camadas: o que foi medido, o que o datasheet permite concluir e
+o que o próprio sistema de aquisição revela sobre a qualidade dos dados.
+
+\subsection{O que se mede e o que não se mede}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Grandezas disponíveis e limitações.}
+\label{tab:mede}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Grandeza & Medida? & Instrumento / observação \\
+\midrule
+Temperatura do caso      & sim & DHT11, resolução \SI{0.1}{\celsius}, exatidão $\pm\SI{2}{\celsius}$ \\
+Umidade relativa         & sim & DHT11 \\
+Tensão de barramento     & sim & INA3221, LSB de \SI{8}{\milli\volt} \\
+Corrente de alimentação  & sim & INA3221, queda no shunt de \SI{0.1}{\ohm}, LSB de \SI{0.04}{\milli\volt} \\
+Ganho de RF (S21)        & \textbf{não} & inferido do ponto de polarização \\
+Figura de ruído          & \textbf{não} & --- \\
+Potência de RF           & \textbf{não} & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A distinção é importante: o ganho reportado neste documento é uma
+\textbf{estimativa de primeira ordem} a partir da corrente de dreno, não uma
+medição de S21. A seção~\ref{sec:ganho} detalha o modelo e suas hipóteses.
+
+\subsection{A campanha}
+\label{sec:campanha}
+
+A campanha cobre \SI{23.84}{\hour}, de 22/10/2026 13:51:38 a 23/10/2026
+13:42:16, com \textbf{3\,252 amostras cruas} a cada \SI{30}{\second}
+(cadência mediana de \SI{30.0}{\second}). Nenhuma média, interpolação ou
+suavização é aplicada: cada ponto dos gráficos é uma leitura, no instante em que
+foi gravada.
+
+O trabalho foi dividido em cinco etapas, todas reproduzíveis no notebook
+\texttt{pos\_processamento\_LNA\_4medicao.ipynb}: (i) carga e saneamento das
+amostras; (ii) agregação descritiva e visualização cronológica; (iii) análise
+elétrica e térmica; (iv) estimativa de ganho e confronto com o datasheet;
+(v) avaliação do estado do Raspberry e do Arduino e sua relação com as perdas.
+
+%=====================================================================
+\section{Montagem e instrumentação}
+%=====================================================================
+
+\subsection{Topologia do caso}
+
+A topologia não é óbvia e muda a interpretação de todos os números. Apenas os
+canais 1 e 2 do INA3221 alimentam LNAs, e \textbf{cada canal alimenta dois
+amplificadores em paralelo}; o canal 3 não tem carga e serve de referência de
+zero. Consequência direta: a corrente lida em um canal é a \textbf{soma de dois
+LNAs}. Comparar essa soma com os \SI{90}{\milli\ampere} de um amplificador faria
+a leitura parecer \SI{47}{\percent} acima do máximo absoluto --- um alarme falso,
+do tipo que leva a desmontar uma montagem sadia. Todas as comparações deste
+relatório são feitas \textbf{por LNA}, isto é, corrente do canal dividida por
+dois.
+
+Efeito colateral útil: como os dois LNAs de um canal compartilham o shunt, a
+falha de um deles aparece como queda de aproximadamente metade na corrente
+daquele canal.
+
+\subsection{Cadeia de alimentação e de aquisição}
+
+O Raspberry Pi alimenta o Arduino pela porta USB e ambos são alimentados pela
+mesma fonte de \SI{5}{\volt}. O Arduino lê o DHT11 e o INA3221 e envia uma linha
+JSON por amostra; o Pi recebe pela serial, grava em NDJSON e publica por TCP.
+Cada linha carrega ainda um bloco \texttt{health} com o estado dos dois
+computadores, e o Pi grava um \emph{heartbeat} a cada $\approx\SI{3}{\second}$
+em \texttt{status.jsonl}, inclusive quando nenhuma amostra chega.
+
+Essa arquitetura explica por que os fenômenos observados são \emph{conjuntos}: a
+fonte, o consumo e o aquecimento são compartilhados.
+
+\subsection{Limites do datasheet usados como critério}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Especificações do WBA0913AS (WanTcom, REV B, abril/2022).}
+\label{tab:datasheet}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Parâmetro & Valor & Condição \\
+\midrule
+Ganho S21 & 36 / 38 / 40 dB & mín./nom./máx., 0,9--1,3\,GHz \\
+Planicidade do ganho & $\pm$0,50 dB nom., $\pm$0,80 dB máx. & na banda \\
+Figura de ruído & 0,35 dB nom., 0,45 dB máx. & 0,9--1,3\,GHz \\
+VSWR & 1,25:1 nom., 1,5:1 máx. & 50 $\Omega$ \\
+P1dB de saída & 13 dBm mín., 16 dBm nom. & --- \\
+Compressão na entrada & $-22$ dBm & derivado: P1dB $-$ ganho \\
+Corrente Idd & 90 mA nom., 100 mA máx. absoluto & por amplificador \\
+Tensão de alimentação & 4,7 / 5,0 / 5,3 V & máx. absoluto 6,0 V \\
+Resistência térmica & 220 $\si{\celsius\per\watt}$ & junção $\to$ carcaça \\
+Temperatura de junção & 150 $\si{\celsius}$ máx. & absoluto \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Aquisição e saneamento}
+%=====================================================================
+
+Os arquivos brutos têm três defeitos que precisam ser tratados antes de qualquer
+gráfico. Eles são medidos e contabilizados, não silenciados.
+
+\paragraph{Chaves corrompidas pelo enlace serial.} O enlace Arduino $\to$ Pi
+perde caracteres de vez em quando: a linha continua sendo JSON válido, mas com o
+nome da chave mutilado (\texttt{ina3221} $\to$ \texttt{ina221},
+\texttt{dht11} $\to$ \texttt{dh11}). Sem reparo, cada variante vira uma coluna
+separada e a série se fragmenta. O reparo é por proximidade de texto contra a
+lista de chaves esperadas: \textbf{78 ocorrências em 73 variantes}, em
+\SI{2.4}{\percent} das linhas, e 5 colisões resolvidas.
+
+A causa provável não é o cabo: a leitura do DHT11 é feita por \emph{bit-banging}
+com interrupções desabilitadas por $\approx\SI{25}{\milli\second}$, o que a
+\SI{115200}{baud} representa $\approx$288 caracteres --- muito acima dos 64 bytes
+do FIFO da UART. A perda é consequência do próprio sensor de temperatura.
+
+\paragraph{Leituras fisicamente impossíveis.} O I2C devolve, de vez em quando,
+uma amostra absurda --- o separador decimal se perde e 4,79\,V chega como
+35\,019\,V. O descarte é por grandeza: só o campo absurdo vira
+ausente. Além disso, em canal com carga, corrente abaixo de \SI{5}{\milli\ampere}
+é falha de leitura (chega em rajadas de \SI{180}{\milli\second}, intercalada com
+leituras válidas de \SI{164}{\milli\ampere}).
+
+\paragraph{Picos isolados.} A comparação de cada amostra com a mediana local de
+$\pm\SI{10}{\minute}$ descarta o que desviar mais de \SI{3}{\celsius} em
+temperatura, \SI{20}{\percent} em umidade ou \SI{10}{\percent} em corrente. Sem
+esse filtro, uma única leitura espúria de \SI{238}{\milli\ampere} apareceria
+como \SI{123}{\milli\ampere} por LNA --- acima do máximo absoluto do datasheet.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Contabilidade da carga e do saneamento.}
+\label{tab:saneamento}
+\begin{tabular}{@{}lr@{}}
+\toprule
+Item & Quantidade \\
+\midrule
+Linhas lidas (2 arquivos) & 3\,252 \\
+Amostras distintas (após deduplicação) & 3\,252 \\
+Linhas com chave corrompida & 77 (\SI{2.4}{\percent}) \\
+Amostras fora da faixa física & 195 \\
+Corrente nula em canal com carga & 113 \\
+Picos isolados de DHT11 / de corrente & 6 / 63 \\
+Temperatura ausente na origem (DHT11 devolveu \texttt{null}) & 313 (\SI{9.6}{\percent}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Comportamento elétrico}
+%=====================================================================
+
+A Figura~\ref{fig:tensao} mostra a tensão de barramento dos três canais em toda a
+campanha. O traço tem duas fases bem definidas: durante a noite, o barramento
+fica em \SI{4.81}{\volt}; nas tardes de 22 e 23/10, cai até \SI{4.30}{\volt} e
+passa boa parte do tempo abaixo do mínimo especificado de \SI{4.7}{\volt}
+(\SI{3.5}{\percent} das amostras no canal 1, \SI{4.1}{\percent} no canal 2).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figuras/fig_02_tensao_alimentacao.pdf}
+\caption{Tensão de barramento dos três canais. A faixa verde é a faixa
+especificada (4,7--5,3\,V); a linha tracejada vermelha é o mínimo. A queda das
+tardes é visível e coincide com os períodos de maior temperatura.}
+\label{fig:tensao}
+\end{figure}
+
+A corrente por LNA (Figura~\ref{fig:corrente}) acompanha a tensão: mediana de
+\SI{82.8}{\milli\ampere} (canal 1) e \SI{82.4}{\milli\ampere} (canal 2), isto é,
+\SI{8}{\percent} abaixo dos \SI{90}{\milli\ampere} nominais --- consistente com
+um barramento \SI{4}{\percent} abaixo dos \SI{5.0}{\volt} nominais. Nunca se
+aproxima do máximo absoluto de \SI{100}{\milli\ampere} por LNA.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figuras/fig_03_corrente_por_lna.pdf}
+\caption{Corrente por LNA (canal dividido por dois). A linha verde pontilhada é o
+nominal do datasheet; a tracejada vermelha, o máximo absoluto.}
+\label{fig:corrente}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Condições elétricas por canal (amostras cruas).}
+\label{tab:eletrico}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & Canal 1 & Canal 2 & Canal 3 \\
+\midrule
+LNAs alimentados & 2 & 2 & 0 \\
+Vdd: mín. / mediana / máx. (V) & 4.304 / 4.792 / 4.816 & 4.312 / 4.792 / 4.824 & 4.304 / 4.808 / 4.840 \\
+Amostras abaixo de 4,7 V & \SI{3.5}{\percent} & \SI{4.1}{\percent} & \SI{3.0}{\percent} \\
+Idd do canal, mediana (mA) & 165.6 & 164.8 & 0.8 \\
+Idd por LNA, mediana (mA) & 82.8 & 82.4 & --- \\
+Idd por LNA: mín. / máx. (mA) & 74.2 / 85.2 & 71.2 / 85.0 & --- \\
+Queda no shunt, mediana (mV) & 16.560 & 16.480 & 0.080 \\
+Shunt que explicaria o nominal ($\Omega$) & 0.0920 & 0.0916 & --- \\
+Inclinação $\mathrm{d}V/\mathrm{d}I$ (m$\Omega$) & 6.8 & 9.2 & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{A resistência série da alimentação.} A inclinação da reta
+$V_{dd}\times I_{dd}$ é a impedância série do caminho de alimentação. Ela vale
+\SI{6.8}{\milli\ohm} (canal 1) e \SI{9.2}{\milli\ohm} (canal 2) --- valores
+baixos, que descartam cabo fino ou conector oxidado (Figura~\ref{fig:vi}).
+Com amostras cruas, porém, o ruído dos dois eixos \emph{atenua} a inclinação:
+o valor é um \textbf{piso}, não um valor central.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figuras/fig_09_tensao_corrente.pdf}
+\caption{Tensão de barramento contra corrente. A inclinação é a impedância série
+do caminho de alimentação; o canal 3, sem carga, não permite estimativa.}
+\label{fig:vi}
+\end{figure}
+
+\paragraph{A calibração do shunt.} Se os LNAs consumissem exatamente o nominal,
+a queda média de \SI{16.56}{\milli\volt} em um canal implicaria um shunt de
+\SI{0.0920}{\ohm} (canal 1) e \SI{0.0916}{\ohm} (canal 2), contra os
+\SI{0.1}{\ohm} configurados no firmware. O desvio de $\approx\SI{8}{\percent}$ é
+o mesmo nos dois canais e tem o mesmo sinal --- assinatura de escala, não de dois
+amplificadores defeituosos. A confirmação exige medir o resistor com o
+multímetro, fora do circuito.
+
+%=====================================================================
+\section{Temperatura e ciclo diário}
+%=====================================================================
+
+A temperatura do caso vai de \SI{30.2}{\celsius} a \SI{43.5}{\celsius}
+(amplitude \SI{13.3}{\celsius}), com tendência global de \SI{-0.13}{\celsius\per\hour}
+--- o resfriamento noturno compensa o aquecimento diurno. O perfil horário é
+inequívoco: mínimo típico por volta das 05\,h (\SI{30.2}{\celsius}) e máximo às
+13\,h (\SI{42.5}{\celsius}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figuras/fig_01_temperatura_umidade.pdf}
+\caption{Temperatura do caso e umidade relativa, amostra a amostra. Os degraus são
+a resolução de \SI{0.1}{\celsius} do DHT11; as faixas cinzas, os intervalos sem
+nenhuma amostra.}
+\label{fig:temperatura}
+\end{figure}
+
+A curva mostra as duas componentes somadas: a variação do ambiente e o
+aquecimento próprio dos LNAs. Um caso com problema de dissipação subiria de forma
+monotônica; aqui ele acompanha o ciclo dia--noite, o que é o esperado para um
+gabinete passivo.
+
+%=====================================================================
+\section{Ganho estimado e confronto com o datasheet}
+\label{sec:ganho}
+%=====================================================================
+
+O sistema não mede ganho de RF. Mede corrente de dreno, e a corrente de dreno
+determina a transcondutância --- e portanto o ganho. Para um transistor de campo
+em saturação, $G_m \propto \sqrt{I_d}$, o que permite a estimativa de primeira
+ordem
+
+\begin{equation}
+\Delta G\,[\mathrm{dB}] \;\approx\; 10\,\log_{10}\!\left(\frac{I_{dd}}{I_{dd,nom}}\right),
+\label{eq:ganho}
+\end{equation}
+
+com $I_{dd}$ tomado \textbf{por LNA} e $I_{dd,nom} = \SI{90}{\milli\ampere}$.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Ganho estimado e correlação com a temperatura (amostras válidas).}
+\label{tab:ganho}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & Canal 1 & Canal 2 \\
+\midrule
+Amostras & 2\,853 & 2\,873 \\
+Idd por LNA, mediana (mA) & 82.8 & 82.4 \\
+Ganho estimado mediano (dB) & 37.64 & 37.62 \\
+Faixa amostra a amostra (dB) & 0.60 & 0.75 \\
+$r$ de Pearson ($T \times G$) & $-0.44$ & $-0.42$ \\
+$\rho$ de Spearman ($T \times G$) & $-0.61$ & $-0.60$ \\
+$\mathrm{d}G/\mathrm{d}T$ (dB/\si{\celsius}) & $-0.0049$ & $-0.0042$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\textwidth]{figuras/fig_07_ganho_temperatura.pdf}
+\caption{Temperatura e ganho estimado. O eixo do ganho é fixo em 36--40\,dB ---
+a faixa de contrato do datasheet ---, igual nos dois canais. O traço fica em
+$\approx$37,6\,dB, com ondulação de $\pm$0,3\,dB.}
+\label{fig:ganho}
+\end{figure}
+
+O valor mediano, 37,6\,dB, está dentro da faixa de contrato (36--40\,dB), porém
+\SI{0.4}{\decibel} abaixo do nominal de 38\,dB --- coerente com a corrente
+\SI{8}{\percent} abaixo do nominal. A dispersão de \SI{0.6}{\decibel} é ruído de
+leitura (LSB do ADC); o deslocamento \emph{sistemático} entre a noite e a tarde é
+de apenas \SI{0.03}{\decibel}, muito abaixo da planicidade de $\pm\SI{0.5}{\decibel}$
+do datasheet. A regressão do ganho contra a temperatura dá
+$\mathrm{d}G/\mathrm{d}T \approx -0{,}005$\,dB/\si{\celsius}.
+
+\paragraph{O que o modelo não vê.} Como o ganho estimado é função monotônica da
+corrente, sua correlação com a temperatura é exatamente a da corrente com a
+temperatura. Isso não é redundância: é a demonstração de que, com esta
+instrumentação, \emph{toda} a informação disponível sobre variação de ganho já
+está contida na corrente de polarização. Compressão de RF, por exemplo, seria
+invisível aqui.
+
+%=====================================================================
+\section{Saturação e limites}
+%=====================================================================
+
+Dois mecanismos distintos podem degradar o amplificador, e apenas um é
+observável com estes sensores:
+
+\begin{table}[H]
+\centering
+\small
+\caption{Mecanismos de saturação e observabilidade.}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Mecanismo & Origem & Observável aqui? \\
+\midrule
+Compressão de RF & potência de entrada acima de $-22$\,dBm & não (exigiria medir RF) \\
+Deslocamento do ponto de polarização & Vdd, Idd e temperatura & sim (INA3221 e DHT11) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Sobre o primeiro, o próprio datasheet permite uma conclusão firme: o ponto de
+compressão na entrada é $-22$\,dBm, enquanto a potência integrada de uma corneta
+apontada para o céu fica na casa de $-80$\,dBm. Saturação por excesso de sinal
+não é o modo de falha provável --- mas um transmissor forte (celular, radar,
+Wi-Fi) próximo da antena mudaria isso.
+
+Sobre o segundo, o veredito por canal é:
+
+\begin{table}[H]
+\centering
+\small
+\caption{Veredito por canal (medianas das amostras válidas).}
+\label{tab:veredito}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & Canal 1 & Canal 2 & Canal 3 \\
+\midrule
+Vdd mediana (V) & 4.792 & 4.792 & 4.808 \\
+Dentro de 4,7--5,3 V & sim & sim & sim \\
+Idd por LNA (mA) & 82.8 & 82.4 & --- \\
+vs.\ \SI{90}{\milli\ampere} nominal & $-8.0$\,\% & $-8.4$\,\% & sem carga \\
+Dissipação por LNA (mW) & 396.8 & 394.9 & --- \\
+T$_j$ teto estimada (\si{\celsius}) & 92.1 & 91.7 & --- \\
+$\mathrm{d}I/\mathrm{d}T$ (mA/\si{\celsius}) & $-0.093$ & $-0.079$ & --- \\
+Alertas & \multicolumn{2}{l}{Idd abaixo do nominal, coerente com Vdd $<$ 5,0 V} & nenhum \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Não há sobrecorrente, não há subpolarização e a temperatura de junção estimada
+($\approx\SI{92}{\celsius}$, um teto superior) fica bem abaixo dos
+\SI{150}{\celsius} absolutos. Operar abaixo de \SI{4.7}{\volt} \emph{não danifica}
+o LNA --- o limite de dano é o máximo absoluto de \SI{6.0}{\volt} ---, mas
+significa operar fora da faixa em que o fabricante garante ganho e figura de
+ruído.
+
+%=====================================================================
+\section{Estado do Raspberry Pi e do Arduino}
+\label{sec:saude}
+%=====================================================================
+
+Cada registro carrega um bloco \texttt{health} com o estado dos dois
+computadores. Ele não é medição do LNA; é a \textbf{memória do sistema} --- e é
+onde está a explicação para as lacunas.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Contadores do sistema ao longo da campanha.}
+\label{tab:saude}
+\begin{tabular}{@{}lr@{}}
+\toprule
+Indicador & Valor \\
+\midrule
+Uptime do Raspberry & 23,1\,h $\to$ 47,0\,h (sem reboot) \\
+Temperatura da CPU do Pi & 50,5 a 62,3\,\si{\celsius} (mediana 55,3) \\
+Amostras com \emph{undervoltage} & 1\,415 de 3\,252 (\SI{43.5}{\percent}) \\
+Amostras com \emph{throttling} da CPU & 1\,415 (\SI{43.5}{\percent}) \\
+Amostras com limite térmico do Pi & 12 \\
+Timeout de leitura serial (acumulado) & 5 $\to$ 123 \\
+Amostras perdidas por gap de sequência & 0 $\to$ 469 \\
+Reinícios do dispositivo USB & 0 $\to$ 277 \\
+Linhas inválidas (JSON corrompido) & 0 $\to$ 8\,122 \\
+DHT11 em \emph{warning} & 332 (\SI{10.2}{\percent}) \\
+INA3221 em \emph{warning} & 125 (\SI{3.8}{\percent}) \\
+Rail de 5\,V do Arduino (bandgap) & 4,808 a 5,138\,V (mediana 5,091) \\
+Heartbeats do Pi / com aquisição parada & 28\,777 / 844 (\SI{2.9}{\percent}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{O caso aquece o computador}
+
+O Raspberry fica dentro do mesmo case, sem ventilação forçada. Isso se lê
+diretamente nos dados: a temperatura da CPU acompanha a do caso com
+$r = 0{,}991$ ($\rho = 0{,}982$), segundo
+$T_{CPU} \approx 0{,}77\,T_{caso} + 28{,}2\,\si{\celsius}$ --- ou seja,
+$\approx\SI{20}{\celsius}$ acima do ar que a envolve.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\textwidth]{figuras/fig_10_temperaturas_caso_cpu.pdf}
+\caption{Temperatura do caso (DHT11) e da CPU do Raspberry. As faixas cinzas são
+os intervalos sem amostra. A relação é linear: $T_{CPU} \approx 0{,}77\,T_{caso}
++ 28{,}2\,\si{\celsius}$, com $r = 0{,}991$.}
+\label{fig:temp_cpu}
+\end{figure}
+
+\subsection{Undervoltage e throttling}
+
+Os \emph{flags} de energia do Pi não são exceção nesta campanha: são o estado
+normal das horas quentes. O valor \texttt{0xd0005} indica \emph{undervoltage} e
+\emph{throttling} ativos ao mesmo tempo; \texttt{0xd0008}, limite térmico.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figuras/fig_12_energia.pdf}
+\caption{Estado de energia do Raspberry. As faixas vermelhas marcam os períodos
+com \emph{undervoltage} declarada; o degrau inferior mostra o flag ativo.}
+\label{fig:energia}
+\end{figure}
+
+A diferença entre os dois regimes é grande:
+
+\begin{table}[H]
+\centering
+\small
+\caption{Condições médias com e sem \emph{undervoltage}.}
+\label{tab:regimes}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Regime & Amostras & T caso (\si{\celsius}) & T CPU (\si{\celsius}) & Vdd (V) & Idd/LNA (mA) \\
+\midrule
+Com \emph{undervoltage} & 1\,415 & 40.6 & 59.1 & 4.752 & 82.4 \\
+Sem flag de energia     & 1\,825 & 32.3 & 52.6 & 4.808 & 83.0 \\
+Todo o período          & 3\,252 & 33.8 & 55.3 & 4.792 & 82.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{As perdas, medidas por dois lados}
+
+Duas contagens independentes descrevem a perda. No Arduino, o firmware numera
+cada amostra (\texttt{sample\_sequence}): se o Pi recebe 120 e depois 134,
+catorze amostras se perderam --- o contador \texttt{sequence\_gaps} acumula
+exatamente isso. No Raspberry, o heartbeat de \SI{3}{\second} marca a aquisição
+como \texttt{stalled} quando nenhuma amostra chega.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figuras/fig_13_perdas.pdf}
+\caption{Perda de amostras. Acima, o contador acumulado do Pi; abaixo, as perdas
+por bloco de 15\,min e a fração do tempo com aquisição parada. As faixas
+vermelhas são os períodos de \emph{undervoltage}.}
+\label{fig:perdas}
+\end{figure}
+
+O contador acumulado é revelador: ele fica \emph{plano} durante toda a madrugada
+e sobe em degraus nas tardes. O total é de \textbf{469 amostras perdidas de
+3\,721 enviadas} (\SI{12.6}{\percent}), e \SI{12.7}{\percent} do tempo da
+campanha não tem dado nenhum.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Perdas em função da temperatura do caso.}
+\label{tab:perdas}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Faixa de $T_{caso}$ (\si{\celsius}) & Amostras & Perdidas & Perdidas por 100 & Vdd mediana (V) \\
+\midrule
+30--31 & 521 & 0 & 0.0 & 4.808 \\
+31--32 & 381 & 0 & 0.0 & 4.816 \\
+32--33 & 337 & 0 & 0.0 & 4.808 \\
+33--34 & 233 & 0 & 0.0 & 4.800 \\
+34--35 & 124 & 6 & 4.6 & 4.792 \\
+35--36 & 161 & 4 & 2.4 & 4.784 \\
+36--37 & 107 & 1 & 0.9 & 4.784 \\
+37--38 & 102 & 6 & 5.6 & 4.776 \\
+38--39 & 103 & 29 & 22.0 & 4.768 \\
+39--40 & 116 & 65 & 35.9 & 4.760 \\
+40--41 & 151 & 43 & 22.2 & 4.760 \\
+41--42 & 417 & 108 & 20.6 & 4.752 \\
+42--43 & 167 & 57 & 25.4 & 4.744 \\
+43--44 & 13 & 1 & 7.1 & 4.744 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A relação é de \textbf{limiar}, não linear: abaixo de \SI{34}{\celsius} não se
+perdeu \emph{nenhuma} amostra; acima de \SI{38}{\celsius}, perdem-se 22 a 36 a
+cada 100. É exatamente a faixa em que \emph{undervoltage} passa a estar ativa.
+
+\subsection{A cadeia até o ganho}
+
+Falta fechar o circuito. A mesma fonte alimenta o Pi, o Arduino e o LNA, e o
+Arduino mede sua própria tensão de \SI{5}{\volt} por bandgap
+(\texttt{board\_power.rail\_5v\_mv}) --- uma medição \textbf{independente} do
+INA3221. Se os dois caem juntos, a causa é comum.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figuras/fig_14_cadeia.pdf}
+\caption{Rail de 5\,V do Arduino, Vdd do LNA e corrente por LNA, com os períodos
+de \emph{undervoltage} em vermelho. As três grandezas caem juntas nas tardes.}
+\label{fig:cadeia}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Correlações entre as grandezas monitoradas (amostras cruas).}
+\label{tab:correlacoes}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Par & $n$ & $r$ (Pearson) & $\rho$ (Spearman) \\
+\midrule
+T caso $\times$ T CPU & 2\,933 & \textbf{0.991} & 0.982 \\
+T caso $\times$ rail de 5\,V do Arduino & 2\,925 & \textbf{$-0.904$} & $-0.890$ \\
+T caso $\times$ Vdd do LNA & 2\,901 & $-0.590$ & $-0.849$ \\
+T caso $\times$ Idd por LNA & 2\,853 & $-0.448$ & $-0.606$ \\
+T caso $\times$ ganho estimado & 2\,853 & $-0.440$ & $-0.606$ \\
+T caso $\times$ amostras perdidas na amostra & 2\,933 & 0.168 & 0.249 \\
+Vdd do LNA $\times$ rail de 5\,V & 3\,195 & 0.532 & \textbf{0.908} \\
+Vdd do LNA $\times$ Idd por LNA & 3\,115 & 0.455 & 0.842 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A correlação entre o rail do Arduino e a temperatura ($-0,904$) é a mais forte do
+conjunto: a tensão de alimentação é, na prática, uma função da temperatura do
+gabinete. E o rail do Arduino acompanha o barramento do LNA ($\rho = 0{,}908$),
+o que localiza a origem da queda \textbf{antes} do LNA --- na fonte e no
+condicionamento térmico do conjunto.
+
+A correlação entre temperatura e perdas \emph{por amostra} é baixa (0,17--0,27)
+porque a perda é um evento binário e esparso; o efeito real aparece na
+Tabela~\ref{tab:perdas}, em que a taxa de perda varia de zero a
+\SI{36}{\percent}.
+
+%=====================================================================
+\section{Discussão}
+%=====================================================================
+
+\subsection{A ordem dos fatos}
+
+Os dados permitem ordenar os eventos sem ambiguidade:
+
+\begin{enumerate}
+\item o caso aquece até \SI{43.5}{\celsius} e a CPU do Pi acompanha até
+      \SI{62.3}{\celsius} ($r = 0{,}991$);
+\item a fonte de \SI{5}{\volt} não sustenta a carga nesse estado:
+      \emph{undervoltage} e \emph{throttling} ficam ativos em
+      \SI{43.5}{\percent} das amostras, e o rail do Arduino cai de
+      \SI{5.09}{\volt} para \SI{5.03}{\volt} ($r = -0{,}90$ com a temperatura);
+\item a serial perde linhas (8\,122 inválidas), o dispositivo USB reinicia
+      277 vezes e o Pi reinicia o contador de sequência 2\,178 vezes;
+\item o Pi marca \texttt{stalled} e as amostras faltam: 469 no total, 39 lacunas
+      acima de dois minutos, a maior de 18,5\,min (22/10 16:17 $\to$ 16:35);
+\item com o barramento mais baixo, a corrente cai e o ganho estimado cai junto
+      --- cerca de \SI{0.03}{\decibel} entre as medianas dos dois regimes, com
+      dispersão amostra a amostra de até \SI{0.6}{\decibel}.
+\end{enumerate}
+
+\subsection{Duas campanhas em uma}
+
+A consequência prática é que a campanha contém \textbf{duas condições de
+operação}, e tratá-las como uma só esconde justamente o efeito térmico:
+
+\begin{table}[H]
+\centering
+\small
+\caption{Os dois regimes da campanha.}
+\label{tab:dois}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & Noite estável & Tarde degradada \\
+\midrule
+T caso (\si{\celsius}) & $\approx$32 & $\approx$41 \\
+T CPU (\si{\celsius}) & $\approx$53 & $\approx$59 \\
+Vdd do LNA (V) & 4.808 & 4.752 \\
+Idd por LNA (mA) & 83.0 & 82.4 \\
+Ganho estimado (dB) & 37.65 & 37.62 \\
+Perdas por 100 amostras & 0 & $\approx$22 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{O que isso significa para o BINGO}
+
+O LNA em si não é o problema: opera dentro da faixa de ganho do contrato, com
+corrente abaixo do máximo absoluto e junção muito abaixo do limite térmico. O
+problema é o \textbf{conjunto}: um gabinete passivo que, no verão, leva a fonte
+de 5\,V ao limite e o Raspberry ao \emph{throttling}.
+
+Para um radiotelescópio, as duas consequências são distintas e ambas relevantes.
+A perda de \SI{12.6}{\percent} das amostras não degrada a medição em si (as
+amostras que chegam são válidas), mas \textbf{enviesa a cobertura temporal}: as
+horas mais quentes --- que são as de maior variação térmica --- são justamente as
+menos amostradas. Já a operação fora da faixa de tensão afeta o que mais importa
+em radioastronomia: com o primeiro estágio fora da polarização nominal, a figura
+de ruído deixa de ser os 0,35\,dB do datasheet. Esse efeito \textbf{não é medido
+aqui}, e é o que deveria ser medido em seguida.
+
+%=====================================================================
+\section{Conclusões e recomendações}
+%=====================================================================
+
+\subsection{Conclusões}
+
+\begin{itemize}
+\item O WBA0913AS operou, nas duas condições da campanha, \textbf{dentro das
+      especificações} de corrente e temperatura de junção; a tensão ficou dentro
+      da faixa em \SI{96}{\percent} do tempo, com mínima de \SI{4.30}{\volt}.
+\item O ganho estimado pelo ponto de polarização é \SI{37.6}{\decibel}, dentro
+      da faixa de contrato de 36--40\,dB e \SI{0.4}{\decibel} abaixo do nominal,
+      coerente com a corrente \SI{8}{\percent} abaixo do nominal.
+\item A queda de tensão nas horas quentes \textbf{não se origina no LNA}: ela
+      acompanha a temperatura do gabinete e aparece simultaneamente no rail do
+      Arduino, medido de forma independente.
+\item A perda de amostras é um efeito do \emph{mesmo} evento: \emph{undervoltage}
+      e \emph{throttling} no Raspberry levam a timeouts de serial e reinícios do
+      dispositivo USB. Abaixo de \SI{34}{\celsius} não se perdeu nenhuma amostra.
+\item A instrumentação é suficiente para acompanhar o ponto de polarização e a
+      integridade da aquisição, mas \textbf{cega} para figura de ruído e para
+      compressão de RF.
+\end{itemize}
+
+\subsection{Recomendações}
+
+\begin{enumerate}
+\item \textbf{Alimentação}: substituir a fonte de \SI{5}{\volt} por uma com
+      margem de corrente e cabo curto e grosso; o rail cai \SI{60}{\milli\volt}
+      entre a noite e a tarde, e o Pi já declara \emph{undervoltage} em
+      \SI{43.5}{\percent} do tempo. Medir a tensão na entrada do Pi e do Arduino
+      com multímetro registrará se a queda é da fonte ou da fiação.
+\item \textbf{Térmica}: ventilar o gabinete ou separar fisicamente o Pi do
+      volume do LNA. A CPU a \SI{62}{\celsius} indica que o Pi está recebendo ar
+      já aquecido.
+\item \textbf{Aquisição}: usar um buffer com carimbo de tempo na origem (o
+      Arduino já envia \texttt{sample\_sequence}) e tolerar reconexão sem perder
+      sequência; registrar o motivo do \texttt{stalled} junto com a amostra.
+\item \textbf{Metrologia}: acrescentar uma medição de S21 (analisador de redes
+      ou fonte de ruído) em bancada, nas duas temperaturas, para substituir a
+      estimativa por corrente por uma medida de ganho e figura de ruído.
+\item \textbf{Próxima campanha}: repetir com ventilação forçada para separar
+      definitivamente o efeito do ambiente do efeito do próprio LNA.
+\end{enumerate}
+
+\appendix
+\section{Reprodutibilidade}
+
+O notebook \texttt{pos\_processamento\_LNA\_4medicao.ipynb} executa a análise
+completa a partir de \texttt{data/2026-10-22/} e \texttt{data/2026-10-23/}, sem
+depender de nenhum passo manual. Ele exporta as séries em CSV
+(\texttt{amostras\_cruas.csv}, \texttt{serie\_crua.csv}), um resumo em JSON e
+Markdown, e as figuras deste relatório em \texttt{out/pos\_processamento\_4medicao/figuras/}
+(PDF vetorial e PNG). Os números citados no texto são impressos pela própria
+execução --- se os dados mudarem, o texto muda junto.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Principais estatísticas da campanha (para conferência rápida).}
+\begin{tabular}{@{}lr@{}}
+\toprule
+Item & Valor \\
+\midrule
+Período & 22/10/2026 13:51:38 a 23/10/2026 13:42:16 (23,84\,h) \\
+Amostras cruas & 3\,252 (uma a cada 30,0\,s) \\
+Amostras perdidas & 469 de 3\,721 (\SI{12.6}{\percent}) \\
+Lacunas acima de 2\,min & 39 (maior: 18,5\,min) \\
+Temperatura do caso & 30,2 a 43,5\,\si{\celsius} \\
+Temperatura da CPU do Pi & 50,5 a 62,3\,\si{\celsius} \\
+Vdd do LNA (canal 1) & 4,304 a 4,816\,V (mediana 4,792) \\
+Idd por LNA & 82,8\,mA (canal 1), 82,4\,mA (canal 2) \\
+Ganho estimado & 37,64\,dB (canal 1), 37,62\,dB (canal 2) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

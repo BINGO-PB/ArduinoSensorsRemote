@@ -1,0 +1,103 @@
+# =====================================================================
+#  Parametros de analise e valores nominais dos LNAs
+#  Projeto ArduinoSensorsStream - monitoramento do caso do LNA (BINGO)
+# ---------------------------------------------------------------------
+#  ATENCAO: os valores de corrente marcados com "<< AJUSTAR" sao EXEMPLOS.
+#  Substitua pelos valores nominais reais de cada canal, obtidos no
+#  datasheet do LNA ou por medicao com multimetro em operacao normal.
+#
+#  Sem essa calibracao o analisador ainda funciona: ele aprende a banda
+#  nominal das proprias leituras (mediana +/- k*sigma robusto) e marca a
+#  origem do criterio no relatorio como "aprendido".
+# =====================================================================
+
+[analysis]
+local_window_min       = 61     # janela (min) do nivel local que remove a deriva lenta
+sigma_k                = 6.0    # banda nominal aprendida = centro +/- k*sigma
+z_threshold            = 4.5    # limiar do z-score em relacao ao nivel local.
+                                # 3.5 e o valor classico do z-score modificado, mas
+                                # em sinais quantizados ele gera ~0,5% de alarmes
+                                # isolados. O criterio de desvio absoluto (abaixo)
+                                # cobre as variacoes pequenas que importam.
+gap_factor             = 5.0    # lacuna se dt > fator * intervalo mediano
+gap_min_seconds        = 5.0    # ... e tambem maior que este piso
+merge_gap_seconds      = 15.0   # agrupa sinalizacoes proximas em um unico evento
+min_event_seconds      = 10.0   # eventos mais curtos viram apenas "informativos"
+min_event_samples      = 10     # ... e precisam persistir por N amostras
+# Os dois limites acima sao ADAPTADOS automaticamente a cadencia real de
+# amostragem (ver resolve_event_thresholds em analyze_day.py). O criterio e
+# "cobrir cerca de 1 minuto de dados". O valor configurado aqui vale quando
+# for mais restritivo que isso.
+frozen_message_samples = 60     # mensagens inteiras repetidas => serial travada
+thermal_window_min     = 30.0   # janela do calculo de tendencia termica
+thermal_slope_limit    = 10.0   # limite de aquecimento em C/hora
+
+# Menor variacao fisicamente significativa de cada grandeza (LSB do sensor).
+# Nenhuma deteccao e feita abaixo desse valor, e ele tambem serve de piso para
+# o sigma. Sem isso, sensores quantizados (DHT11 com 1 C de resolucao, ou o
+# barramento do INA3221 com 8 mV de LSB) gerariam falsos positivos, pois a
+# estatistica do ruido fica menor que um degrau do proprio sensor.
+[analysis.resolution]
+temperature_c = 1.0      # DHT11
+humidity_pct  = 1.0      # DHT11
+bus_voltage_v = 0.008    # INA3221: LSB de 8 mV
+current_a     = 0.0004   # 40 uV / 0.1 ohm = 0.4 mA
+
+# Desvio absoluto tolerado em relacao ao ponto de operacao local. Criterio
+# independente da estatistica, util quando o ruido medido e proximo de zero.
+[analysis.deviation]
+temperature_c = 3.0      # C
+humidity_pct  = 5.0      # pontos percentuais
+bus_voltage_v = 0.25     # V
+current_a     = 0.020    # A (20 mA, ~13% de 150 mA)
+
+# ---------------------------------------------------------------------
+#  Banda absoluta de temperatura do caso do LNA
+# ---------------------------------------------------------------------
+[temperature]
+min_c = 0.0
+max_c = 60.0
+
+# ---------------------------------------------------------------------
+#  Canais monitorados pelo INA3221
+#
+#  current_*_a: faixa de operacao nominal do LNA naquele canal.
+#  Ultrapassar current_max_a de forma sustentada indica sobrecorrente
+#  (possivel saturacao / esforco excessivo do amplificador).
+#  Ficar abaixo de current_min_a indica consumo anormalmente baixo
+#  (LNA desligado, degradado ou sem sinal).
+# ---------------------------------------------------------------------
+[channel.1]
+name                  = "LNA canal 1 (2 LNAs em paralelo)"
+bus_voltage_nominal_v = 5.0
+bus_voltage_min_v     = 4.75
+bus_voltage_max_v     = 5.25
+# 2 x 90 mA: o canal alimenta DOIS WBA0913AS, e o INA3221 mede a soma.
+current_nominal_a     = 0.180
+# 2 x 45 mA (metade do nominal por LNA). Abaixo disso, um dos dois
+# amplificadores do par parou de consumir --- e a unica falha individual
+# que esta instrumentacao consegue enxergar, ja que os dois dividem o shunt.
+current_min_a         = 0.090
+# 2 x 100 mA, o maximo absoluto de corrente de dreno do datasheet.
+current_max_a         = 0.200
+
+[channel.2]
+name                  = "LNA canal 2 (2 LNAs em paralelo)"
+bus_voltage_nominal_v = 5.0
+bus_voltage_min_v     = 4.75
+bus_voltage_max_v     = 5.25
+current_nominal_a     = 0.180
+current_min_a         = 0.090
+current_max_a         = 0.200
+
+[channel.3]
+name                  = "Canal 3 (sem carga)"
+bus_voltage_nominal_v = 5.0
+bus_voltage_min_v     = 4.75
+bus_voltage_max_v     = 5.25
+# Este canal NAO alimenta LNA nenhum. A leitura e corrente de fuga do shunt
+# (fracao de miliampere), e qualquer alerta de "LNA desligado" aqui seria
+# falso positivo. A banda existe apenas para detectar curto acidental.
+current_nominal_a     = 0.0008
+current_min_a         = 0.0
+current_max_a         = 0.010

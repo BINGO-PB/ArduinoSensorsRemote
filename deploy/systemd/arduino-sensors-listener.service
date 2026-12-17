@@ -1,0 +1,18 @@
+[Unit]
+Description=ArduinoSensorsStream listener (TCP 5556 -> Prometheus :9090 + PostgreSQL)
+Documentation=file:///share/arduino-sensors-stream/ArduinoSensorsRemote/README.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/share/arduino-sensors-stream/ArduinoSensorsRemote
+ExecStart=/bin/sh -c '. /home/lbarosi/.sensor.env; exec /opt/miniforge3/envs/arduino-sensors-stream/bin/arduino-sensors-stream listen --config /share/arduino-sensors-stream/ArduinoSensorsRemote/settings.toml'
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,1612 @@
+%=====================================================================
+%  Relatório Técnico - Projeto ArduinoSensorsStream
+%  Aquisição e streaming de dados de sensores para o caso do LNA
+%  (BINGO / BINGO-Uirapuru - UFCG)
+%
+%  Compilação:
+%    pdflatex relatorio_ArduinoSensorsStream.tex
+%    pdflatex relatorio_ArduinoSensorsStream.tex   (2x para sumário/refs)
+%  ou
+%    latexmk -pdf relatorio_ArduinoSensorsStream.tex
+%=====================================================================
+\documentclass[a4paper,11pt]{article}
+
+%------------------------- Codificação / idioma ----------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazilian]{babel}
+
+%------------------------- Layout -----------------------------------
+\usepackage[a4paper,top=2.5cm,bottom=2.5cm,left=2.7cm,right=2.7cm]{geometry}
+\usepackage{parskip}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{array}
+\usepackage{textcomp}
+
+%------------------------- Unidades (Sistema Internacional) ----------
+\usepackage{siunitx}
+\sisetup{output-decimal-marker={.}}
+
+%------------------------- Tabelas ----------------------------------
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{colortbl}
+
+%------------------------- Gráficos / diagramas ---------------------
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+%------------------------- Código -----------------------------------
+\usepackage{listings}
+
+%------------------------- Links ------------------------------------
+\usepackage[colorlinks=true,
+            linkcolor=blue!60!black,
+            citecolor=blue!60!black,
+            urlcolor=blue!60!black]{hyperref}
+\usepackage{url}
+
+%------------------------- Cores ------------------------------------
+\definecolor{cinzaClaro}{gray}{0.96}
+\definecolor{cinzaBorda}{gray}{0.65}
+\definecolor{azulChave}{RGB}{0,90,160}
+\definecolor{azulStr}{RGB}{150,40,20}
+\definecolor{verdeComent}{RGB}{0,120,80}
+
+%------------------------- Estilo de listagens ----------------------
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  breakatwhitespace=false,
+  postbreak=\mbox{\textcolor{gray}{$\hookrightarrow$}\space},
+  frame=single,
+  rulecolor=\color{cinzaBorda},
+  backgroundcolor=\color{cinzaClaro},
+  framesep=4pt,
+  showstringspaces=false,
+  tabsize=2,
+  columns=fullflexible,
+  keepspaces=true,
+  inputencoding=utf8,
+  extendedchars=true,
+  captionpos=b,
+  literate=%
+    {á}{{\'a}}1 {à}{{\`a}}1 {ã}{{\~a}}1 {â}{{\^a}}1 {ä}{{\"a}}1
+    {é}{{\'e}}1 {ê}{{\^e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {õ}{{\~o}}1
+    {ô}{{\^o}}1 {ú}{{\'u}}1 {ü}{{\"u}}1 {ç}{{\c c}}1 {ñ}{{\~n}}1
+    {Á}{{\'A}}1 {Ã}{{\~A}}1 {É}{{\'E}}1 {Í}{{\'I}}1 {Ó}{{\'O}}1
+    {Õ}{{\~O}}1 {Ú}{{\'U}}1 {Ç}{{\c C}}1 {º}{{\textordmasculine}}1
+    {ª}{{\textordfeminine}}1 {°}{{\textdegree}}1
+}
+
+\lstdefinelanguage{json}{
+  morestring=[b]",
+  stringstyle=\color{azulStr},
+  keywords={true,false,null},
+  keywordstyle=\color{azulChave}\bfseries,
+  sensitive=true,
+  morecomment=[l]{//},
+  commentstyle=\color{verdeComent}\itshape
+}
+
+\lstdefinestyle{shell}{
+  language=bash,
+  basicstyle=\ttfamily\footnotesize,
+  stringstyle=\color{azulStr},
+  keywordstyle=\color{azulChave}\bfseries,
+  commentstyle=\color{verdeComent}\itshape,
+  morecomment=[l]{\#}
+}
+
+%------------------------- Metadados ---------------------------------
+\title{\textbf{Relatório Técnico}\\[0.3em]
+       \large Projeto \texttt{ArduinoSensorsStream}\\[0.2em]
+       \large Aquisição, streaming e monitoramento de sensores de\\
+       temperatura, umidade e corrente para o caso do LNA}
+\author{Equipe de Instrumentação --- BINGO-Uirapuru (UFCG)}
+\date{\today}
+
+%=====================================================================
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Este relatório descreve o projeto \textbf{ArduinoSensorsStream}, um utilitário em
+Python para aquisição automatizada de dados de sensores (temperatura, umidade e
+corrente elétrica) conectados a um microcontrolador Arduino, o qual é controlado por
+um Raspberry Pi remoto. Os dados são transmitidos por TCP até um computador host, onde
+são convertidos em métricas Prometheus. O documento apresenta a arquitetura, os
+componentes de hardware e software empregados, os principais módulos do código-fonte,
+o passo a passo de execução, os critérios de avaliação dos dados JSON recebidos no
+computador e, por fim, um conjunto de melhorias propostas --- incluindo verificação de
+fiação, revisão de código, alimentação alternativa do sensor INA3221 e o
+desenvolvimento de um invólucro impresso em 3D com aterramento e blindagem
+eletromagnética para mitigar a interferência de rádio frequência (RFI) nos cabos que
+saem da antena corneta do radiotelescópio BINGO.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Introdução}
+
+O monitoramento térmico e elétrico de componentes de radiofrequência é uma atividade
+crítica em radiotelescópios. Pequenas variações de temperatura em amplificadores de
+baixo ruído (LNA --- \emph{Low Noise Amplifier}) alteram o ganho e a figura de ruído do
+receptor, degradando a sensibilidade do instrumento. De forma semelhante, a corrente
+consumida por cada canal de alimentação fornece um indicativo precoce de falhas,
+degradação de conectores ou consumo anômalo.
+
+O projeto \textbf{ArduinoSensorsStream} foi concebido para atender a essa necessidade
+de instrumentação no contexto do radiotelescópio \textbf{BINGO}
+(\emph{Baryon Acoustic Oscillations from Integrated Neutral Gas Observations}) e do
+protótipo \textbf{BINGO-Uirapuru}, instalado na UFCG. O BINGO opera na faixa de
+\SIrange{980}{1260}{\mega\hertz} com 28 antenas corneta no plano focal
+\cite{bingo-site,bingo-uirapuru}. O sistema aqui descrito monitora o \textbf{caso do
+LNA} (\emph{LNA case}), medindo:
+
+\begin{itemize}[nosep]
+  \item \textbf{Temperatura} e \textbf{umidade relativa} no interior da caixa do LNA;
+  \item \textbf{Tensão de barramento} e \textbf{corrente} de até três canais de
+        alimentação independentes.
+\end{itemize}
+
+A solução adota uma arquitetura em três camadas, ilustrada na
+Figura~\ref{fig:arquitetura}: o \emph{Arduino} faz a aquisição dos sensores e emite
+uma linha JSON por segundo pela porta serial; o \emph{Raspberry Pi} lê essa serial e
+retransmite os dados por TCP; e o \emph{computador host} recebe o fluxo, valida o JSON
+e o expõe como métricas Prometheus, prontas para visualização em Grafana.
+
+\subsection{Objetivos}
+
+\begin{enumerate}[nosep]
+  \item Automatizar o \emph{deploy} do \emph{firmware} do Arduino e do \emph{payload}
+        do Raspberry Pi a partir de um único comando;
+  \item Garantir um fluxo de dados resiliente (reconexão, descarte de sensores
+        defeituosos, registro em \emph{log});
+  \item Expor as grandezas medidas em um formato padronizado e observável
+        (Prometheus), permitindo alarmes e histórico;
+  \item Operar sem degradar a integridade das medições de rádio do telescópio, o que
+        impõe requisitos específicos de blindagem, aterramento e controle térmico.
+\end{enumerate}
+
+\subsection{Escopo do documento}
+
+A Seção~\ref{sec:arquitetura} descreve a arquitetura geral. A
+Seção~\ref{sec:componentes} apresenta os componentes de hardware e software. A
+Seção~\ref{sec:codigos} comenta os principais módulos do código. A
+Seção~\ref{sec:execucao} traz o passo a passo de execução. A
+Seção~\ref{sec:avaliacao} define o que se espera observar no arquivo JSON recebido no
+computador. A Seção~\ref{sec:melhorias} consolida as melhorias propostas e a
+Seção~\ref{sec:referencias} lista as referências e a documentação oficial.
+
+%=====================================================================
+\section{Visão geral da arquitetura}\label{sec:arquitetura}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=14mm,
+              text width=30mm, fill=cinzaClaro},
+  host/.style={box, draw=blue!50!black, fill=blue!5},
+  pi/.style={box, draw=green!45!black, fill=green!5},
+  ard/.style={box, draw=red!55!black, fill=red!5},
+  fl/.style={-{Latex[length=2.2mm]}, thick},
+  lbl/.style={font=\scriptsize, align=center, text=black!70}
+]
+
+\node[ard] (ard) {\textbf{Arduino UNO}\\DHT11 (pino 2)\\INA3221 (I\textsuperscript{2}C 0x40)\\
+  \scriptsize\texttt{lna\_case.ino}};
+
+\node[pi, right=26mm of ard] (pi) {\textbf{Raspberry Pi}\\\texttt{payload/server.py}\\
+  \texttt{SerialJSONReader}\\\texttt{TCPPublisher}};
+
+\node[host, right=26mm of pi] (host) {\textbf{Computador (host)}\\\texttt{cli.py listen}\\
+  \texttt{TCPReceiver}\\\texttt{MetricsServer}};
+
+\node[box, right=20mm of host] (prom) {\textbf{Prometheus /\\Grafana}\\
+  \scriptsize\texttt{:9090/metrics}};
+
+\draw[fl] (ard) -- node[lbl, above]{Serial USB\\115200 baud\\1 JSON/linha} (pi);
+\draw[fl] (pi) -- node[lbl, above]{TCP :5556\\JSON + \textbackslash n} (host);
+\draw[fl] (host) -- node[lbl, above]{HTTP\\scrape} (prom);
+
+\draw[fl, dashed, gray] (host.south) to[out=-90, in=-90]
+  node[lbl, below]{SSH / SFTP (\texttt{deploy-raspberry}, \texttt{stop-raspberry})} (pi.south);
+
+\end{tikzpicture}
+\caption{Arquitetura do sistema em três camadas: aquisição (Arduino), transporte
+(Raspberry Pi) e consumo/observabilidade (host).}
+\label{fig:arquitetura}
+\end{figure}
+
+\subsection{Fluxo de dados}
+
+\begin{enumerate}
+  \item O \emph{sketch} \texttt{lna\_case.ino} executa em laço com período de
+        \SI{1000}{\milli\second}, lê o DHT11 e os três canais do INA3221 e imprime
+        \textbf{uma linha JSON} na porta serial, terminada por \texttt{\textbackslash n}.
+        Valores inválidos (\texttt{NaN} ou \texttt{Inf}) são emitidos como
+        \texttt{null}, preservando a validade do JSON.
+  \item No Raspberry Pi, o \texttt{SerialJSONReader} lê linha a linha via
+        \texttt{pyserial}, converte para \texttt{dict} e o \texttt{PayloadServer}
+        adiciona o campo \texttt{timestamp} (epoch em segundos).
+  \item O \texttt{TCPPublisher} mantém um servidor TCP e envia o JSON a
+        \emph{todos} os clientes conectados. Sua função \texttt{publish()} valida e
+        normaliza o JSON antes do envio, garantindo o formato de transmissão.
+  \item No host, o \texttt{TCPReceiver} acumula os bytes recebidos e separa as
+        mensagens pelo delimitador \texttt{\textbackslash n}, invocando um
+        \emph{callback} para cada leitura.
+  \item O \texttt{MetricsServer} atualiza \emph{gauges} e \emph{counters} Prometheus,
+        que ficam disponíveis por HTTP para coleta por um servidor Prometheus.
+\end{enumerate}
+
+\subsection{Portas e pontos de contato}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Porta} & \textbf{Protocolo} & \textbf{Onde} & \textbf{Finalidade}\\
+\midrule
+5556 & TCP & Raspberry Pi (serve) & Streaming de leituras JSON\\
+5556 & TCP & Host (conecta) & Recepção do \emph{stream}\\
+9090 & HTTP & Host & \texttt{/metrics} e \texttt{/health}\\
+22   & SSH/SFTP & Raspberry Pi & \emph{Deploy} e controle do servidor\\
+\bottomrule
+\end{tabular}
+\caption{Portas utilizadas pelo sistema (valores padrão de \texttt{settings.toml}).}
+\end{table}
+
+%=====================================================================
+\section{Componentes do projeto}\label{sec:componentes}
+
+\subsection{Hardware}
+
+\begin{longtable}{@{}p{3.1cm}p{6.1cm}p{5.4cm}@{}}
+\toprule
+\textbf{Componente} & \textbf{Papel no projeto} & \textbf{Documentação oficial}\\
+\midrule
+\endhead
+Arduino UNO \newline (\texttt{arduino:avr:uno})
+  & Microcontrolador de aquisição. Executa o \emph{sketch} que lê os sensores e
+    serializa o JSON.
+  & \url{https://docs.arduino.cc/hardware/uno-rev3/}\\
+\addlinespace
+Sensor DHT11
+  & Mede temperatura ($0$--\SI{50}{\celsius}, $\pm\SI{2}{\celsius}$) e umidade relativa
+    ($20$--$80\,\%$, $\pm5\,\%$) no interior da caixa do LNA. Conexão digital no pino 2.
+  & \url{https://www.mouser.com/datasheet/2/758/DHT11-Technical-Data-Sheet-Translated-Version-1143054.pdf}\\
+\addlinespace
+Sensor INA3221
+  & Monitor \emph{triple-channel} de tensão de barramento ($0$--\SI{26}{\volt}) e
+    corrente por \emph{shunt} ($\pm\SI{163.84}{\milli\volt}$), em I\textsuperscript{2}C
+    (endereço \texttt{0x40}). Utilizado para medir os canais de alimentação do LNA.
+  & \url{https://www.ti.com/product/INA3221}\newline
+    \url{https://learn.adafruit.com/adafruit-ina3221-3-channel-current-monitor}\\
+\addlinespace
+Raspberry Pi
+  & Ponte de comunicação: lê a serial do Arduino via USB, empacota e retransmite por
+    TCP. Também é o alvo do \emph{deploy} SSH.
+  & \url{https://www.raspberrypi.com/documentation/}\\
+\addlinespace
+Resistores de \emph{shunt} (\SI{0.1}{\ohm})
+  & Convertem corrente em tensão diferencial para o INA3221:
+    $I = V_{\text{shunt}}/R_{\text{shunt}}$. Com $R=\SI{0.1}{\ohm}$, a corrente máxima
+    mensurável é $\approx\SI{1.64}{\ampere}$ por canal.
+  & \url{https://www.ti.com/product/INA3221}\\
+\addlinespace
+Cabos, conectores e fonte de alimentação
+  & Alimentação do Arduino e do INA3221, cabeamento I\textsuperscript{2}C (SDA/SCL) e
+    cabeamento serial USB.
+  & ---\\
+\bottomrule
+\caption{Hardware utilizado.}
+\end{longtable}
+
+\subsection{Software}
+
+\begin{longtable}{@{}p{3.1cm}p{6.1cm}p{5.4cm}@{}}
+\toprule
+\textbf{Pacote / ferramenta} & \textbf{Função} & \textbf{Documentação oficial}\\
+\midrule
+\endhead
+Python $\geq 3.9$
+  & Linguagem de implementação do host e do \emph{payload}.
+  & \url{https://docs.python.org/3/}\\
+\addlinespace
+\texttt{arduino-cli}
+  & Compilação e gravação (\emph{upload}) do \emph{sketch}; instalação de bibliotecas.
+    Chamado no host ou no Raspberry Pi.
+  & \url{https://arduino.github.io/arduino-cli/}\\
+\addlinespace
+\texttt{Adafruit\_INA3221}
+  & \emph{Driver} do sensor INA3221 usado no \emph{sketch}.
+  & \url{https://github.com/adafruit/Adafruit_INA3221}\\
+\addlinespace
+\texttt{DHT sensor library}
+  & \emph{Driver} do DHT11/DHT22 usado no \emph{sketch}.
+  & \url{https://github.com/adafruit/DHT-sensor-library}\\
+\addlinespace
+\texttt{Adafruit Unified Sensor}
+  & Camada de abstração de sensores exigida pela biblioteca DHT.
+  & \url{https://github.com/adafruit/Adafruit_Sensor}\\
+\addlinespace
+\texttt{Adafruit BusIO}
+  & Abstração de barramentos (I\textsuperscript{2}C/SPI) exigida pelas bibliotecas
+    Adafruit.
+  & \url{https://github.com/adafruit/Adafruit_BusIO}\\
+\addlinespace
+\texttt{click}
+  & Construção da interface de linha de comando (\texttt{deploy-arduino},
+    \texttt{deploy-raspberry}, \texttt{stop-raspberry}, \texttt{listen}).
+  & \url{https://click.palletsprojects.com/}\\
+\addlinespace
+\texttt{pyserial}
+  & Leitura da porta serial do Arduino no Raspberry Pi.
+  & \url{https://pyserial.readthedocs.io/}\\
+\addlinespace
+\texttt{smbus2}
+  & Acesso direto ao barramento I\textsuperscript{2}C do Raspberry Pi (alternativa ao
+    caminho serial).
+  & \url{https://smbus2.readthedocs.io/}\\
+\addlinespace
+\texttt{pyfirmata2}
+  & Comunicação Firmata entre host e Arduino (leitura do DHT11 por \emph{bit-bang}).
+  & \url{https://github.com/berndporr/pyfirmata2}\\
+\addlinespace
+\texttt{asyncssh}
+  & Conexão SSH assíncrona, \emph{upload} SFTP e execução de comandos remotos no
+    \emph{deployer} do Raspberry Pi.
+  & \url{https://asyncssh.readthedocs.io/}\\
+\addlinespace
+\texttt{prometheus-client}
+  & Exposição das métricas no formato de texto do Prometheus.
+  & \url{https://prometheus.github.io/client_python/}\\
+\addlinespace
+\texttt{tomli} / \texttt{tomllib}
+  & Leitura do arquivo de configuração \texttt{settings.toml}.
+  & \url{https://docs.python.org/3/library/tomllib.html} \newline
+    \url{https://github.com/hukkin/tomli}\\
+\addlinespace
+Prometheus + Grafana
+  & Coleta, armazenamento e visualização das métricas (opcional, recomendado).
+  & \url{https://prometheus.io/docs/introduction/overview/} \newline
+    \url{https://grafana.com/docs/}\\
+\addlinespace
+Firmata (\emph{protocolo})
+  & Protocolo de controle do Arduino remoto pelo host, utilizado no modo alternativo.
+  & \url{https://firmata.org/}\\
+\bottomrule
+\caption{Software e bibliotecas utilizados.}
+\end{longtable}
+
+\subsection{Contexto de aplicação: BINGO e BINGO-Uirapuru}
+
+O radiotelescópio BINGO mede a linha de 21~cm do hidrogênio neutro para mapear
+oscilações acústicas de bárions, operando entre 980 e \SI{1260}{\mega\hertz} com
+28 corneta no plano focal \cite{bingo-site}. O protótipo BINGO-Uirapuru constitui o
+banco de testes de receptores e retroalimenta o desenvolvimento de instrumentação
+\cite{bingo-uirapuru}.
+
+Nesse contexto, o sistema de monitoramento aqui descrito:
+\begin{itemize}[nosep]
+  \item acompanha a \textbf{temperatura do caso do LNA} (relevante porque ganho e
+        temperatura de ruído do amplificador são funções da temperatura de operação);
+  \item registra as \textbf{correntes de alimentação} de cada canal, permitindo
+        detectar anomalias de consumo;
+  \item deve ser \textbf{eletromagneticamente silencioso}, pois qualquer emissão
+        conduzida ou radiada pelos cabos pode contaminar a banda de observação.
+\end{itemize}
+
+%=====================================================================
+\section{Principais códigos e funcionamento}\label{sec:codigos}
+
+\subsection{Estrutura de diretórios}
+
+\begin{lstlisting}[style=shell, caption={Árvore resumida do projeto.}]
+ArduinoSensorsRemote/
+|-- pyproject.toml                 # empacotamento, dependencias e entry point
+|-- settings.toml                  # configuracao central (arduino, raspberry, etc.)
+|-- ArduinoSensorsStream/
+|   |-- cli.py                     # CLI (deploy-arduino, deploy-raspberry, listen...)
+|   |-- main.py                    # SensorStreamApp: aplicacao do HOST
+|   |-- config/settings.py         # carga e validacao do settings.toml
+|   |-- arduino/
+|   |   |-- deployer.py            # grava o sketch via arduino-cli
+|   |   `-- lna_case/lna_case.ino  # sketch de aquisicao (DHT11 + INA3221)
+|   |-- raspberry/
+|   |   |-- deployer.py            # deploy SSH/SFTP + start/stop do servidor
+|   |   |-- deployer_async.py      # (arquivo vazio)
+|   |   `-- payload/
+|   |       |-- server.py          # PayloadServer: aplicacao do RASPBERRY PI
+|   |       `-- sensors/
+|   |           |-- serial_json.py # leitura de JSON pela serial (sensor ativo)
+|   |           |-- dht11.py       # leitura DHT11 via pyfirmata2 (alternativa)
+|   |           `-- ina3221.py     # leitura INA3221 via I2C/smbus2 (alternativa)
+|   |-- metrics/prometheus.py      # MetricsServer: HTTP /metrics e /health
+|   `-- streaming/tcp_stream.py    # TCPPublisher e TCPReceiver
+`-- tests/                         # testes automatizados (pytest)
+\end{lstlisting}
+
+\subsection{\texttt{cli.py} --- ponto de entrada}
+
+Define o grupo de comandos Click e o \emph{entry point}
+\texttt{arduino-sensors-stream}. Cada comando carrega o \texttt{settings.toml} via
+\texttt{load\_settings()} e instancia o \emph{deployer} correspondente.
+
+\begin{lstlisting}[language=Python, caption={Comandos disponíveis na CLI.}]
+deploy-arduino   [-c CONFIG] [--sketch DIR]  # compila e grava o sketch no Arduino
+deploy-raspberry [-c CONFIG]                 # envia payload + Arduino + inicia servidor
+stop-raspberry   [-c CONFIG]                 # para o servidor no Raspberry Pi (via PID)
+listen           [-c CONFIG]                 # inicia receptor TCP + metricas Prometheus
+\end{lstlisting}
+
+O comando \texttt{listen} registra tratadores para \texttt{SIGTERM} e \texttt{SIGINT}
+que chamam \texttt{app.stop()} e encerram o processo de forma limpa:
+
+\begin{lstlisting}[language=Python, caption={\texttt{cli.py}: tratadores de sinal no comando \texttt{listen}.}]
+app = SensorStreamApp(config)
+
+def _shutdown(sig, frame):
+    click.echo("\nShutting down ...")
+    app.stop()
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, _shutdown)
+signal.signal(signal.SIGINT, _shutdown)
+
+app.start()
+signal.pause()          # bloqueia ate a chegada de um sinal
+\end{lstlisting}
+
+\subsection{\texttt{config/settings.py} --- configuração e validação}
+
+Carrega o TOML (usa \texttt{tomllib} no Python $\geq 3.11$ e \texttt{tomli} nas versões
+anteriores), procura o arquivo no diretório corrente e, em seguida, no caminho padrão,
+e valida se todas as seções obrigatórias existem.
+
+\begin{lstlisting}[language=Python, caption={Validações aplicadas ao \texttt{settings.toml}.}]
+required_sections = ["arduino", "raspberry", "sensors", "streaming", "metrics"]
+streaming_protocol = config.get("streaming", {}).get("protocol", "tcp")
+if streaming_protocol != "tcp":
+    raise ValueError("streaming.protocol must be 'tcp' ...")
+
+known_sensors = {"dht11", "ina3221", "serial_json"}
+for sensor in config.get("sensors", {}).get("active", []):
+    if sensor not in known_sensors:
+        raise ValueError(f"Unknown sensor '{sensor}' ...")
+\end{lstlisting}
+
+\subsection{\texttt{arduino/lna\_case/lna\_case.ino} --- aquisição}
+
+O laço principal dispara a cada \SI{1000}{\milli\second} e monta o JSON manualmente
+campo a campo, o que garante controle total sobre o formato e evita alocações
+dinâmicas em um microcontrolador com 2~kB de RAM.
+
+\begin{lstlisting}[caption={Trecho do laço de aquisição do \emph{sketch}.}]
+void loop() {
+  unsigned long now = millis();
+  if (now - last_ms < INTERVAL_MS) return;
+  last_ms = now;
+
+  float t = dht.readTemperature();   // Celsius
+  float h = dht.readHumidity();      // %
+
+  float bus1 = ina3221.getBusVoltage(1);
+  float sh1  = ina3221.getShuntVoltage(1);   // mV
+  float cur1 = shunt_mv_to_current_a(sh1, SHUNT_OHMS_CH1);  // I = (mV/1000)/R
+
+  Serial.print("{\"sensor\":\"INA_CASE\"");
+  Serial.print(",\"dht11\":{\"t_c\":"); print_float_or_null(t, 2);
+  Serial.print(",\"rh\":");             print_float_or_null(h, 2);
+  Serial.print("}");
+  /* ... canais 1..3 do INA3221 ... */
+  Serial.println("}");
+}
+\end{lstlisting}
+
+A função auxiliar \texttt{print\_float\_or\_null()} converte \texttt{NaN}/\texttt{Inf}
+em \texttt{null}, evitando que o JSON gerado se torne inválido --- um detalhe
+importante, pois o DHT11 retorna \texttt{NaN} quando a leitura falha.
+
+\subsection{\texttt{raspberry/deployer.py} --- \emph{deploy} remoto}
+
+Implementa a classe \texttt{RaspberryDeployer} como um gerenciador de contexto
+assíncrono. O método \texttt{deploy\_payload()} monta um \texttt{.tar.gz} em memória
+temporária contendo três diretórios:
+
+\begin{enumerate}[nosep]
+  \item \texttt{payload/} --- a aplicação do Pi (\texttt{server.py} + sensores);
+  \item \texttt{ArduinoSensorsStream/} --- o pacote Python, importado pelo
+        \emph{payload};
+  \item \texttt{arduino/} --- o código-fonte do \emph{sketch}.
+\end{enumerate}
+
+Em seguida o arquivo é enviado por SFTP, extraído em \texttt{remote\_dir} e as
+dependências Python são instaladas no Pi. O método \texttt{deploy\_arduino()} executa
+\texttt{arduino-cli} \emph{no Raspberry Pi}, instalando o \emph{core} AVR e as
+bibliotecas listadas em \texttt{settings.toml}, para então compilar e gravar o
+\emph{sketch} na porta serial do Pi. O método \texttt{start\_server()} escreve o
+\texttt{settings.toml} remoto, limpa o \emph{PID file} antigo e sobe o processo com
+\texttt{nohup}. Por fim, \texttt{stop\_server()} lê o PID e envia \texttt{SIGTERM},
+aguardando o término graciosamente (sem \texttt{kill -9}).
+
+\begin{lstlisting}[style=shell, caption={Comando de inicialização remota do servidor.}]
+cd /home/uirapuru/arduino-sensors-stream && \
+PYTHONPATH=. nohup python3 payload/server.py \
+  --config settings.toml --pid-file server.pid > server.log 2>&1 &
+\end{lstlisting}
+
+\subsection{\texttt{raspberry/payload/server.py} --- aplicação do Pi}
+
+\begin{itemize}[nosep]
+  \item \texttt{PayloadServer.\_init\_sensors()} instancia os sensores listados em
+        \texttt{[sensors].active}. Se a inicialização falhar, o sensor é
+        \emph{desabilitado com aviso} e dicas de correção, sem derrubar o serviço.
+  \item \texttt{\_loop()} percorre os sensores, lê, adiciona \texttt{timestamp} e
+        publica. O período de \emph{polling} é o \emph{menor} \texttt{interval} entre
+        os sensores ativos.
+  \item Em falha de leitura em tempo de execução, o sensor pode ser descartado
+        (\texttt{drop\_failed\_sensors = true}) ou mantido em tentativa
+        (\texttt{false}), conforme configuração.
+  \item \texttt{main()} grava o \emph{PID file}, instala tratadores de
+        \texttt{SIGTERM}/\texttt{SIGINT} e remove o \emph{PID} ao sair.
+\end{itemize}
+
+\subsection{\texttt{streaming/tcp\_stream.py} --- transporte}
+
+\texttt{TCPPublisher} é um servidor TCP que aceita múltiplos clientes simultâneos
+(\emph{thread} de \emph{accept}) e envia cada leitura a todos eles. Clientes quebrados
+são removidos automaticamente durante a publicação. \texttt{TCPReceiver} é o cliente
+que reconecta ao publicador no \emph{start}, acumula \emph{bytes} em um buffer e
+delimita as mensagens por \texttt{\textbackslash n} --- evitando o problema clássico de
+leitura parcial de mensagens TCP.
+
+\subsection{\texttt{metrics/prometheus.py} --- observabilidade}
+
+Servidor HTTP embutido (\texttt{BaseHTTPRequestHandler}) que expõe
+\texttt{/metrics} no formato \emph{text-based exposition} do Prometheus e
+\texttt{/health} (ou \texttt{/healthz}) com \texttt{\{"status":"ok"\}}.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Métrica} & \textbf{Tipo} & \textbf{Rótulos} & \textbf{Significado}\\
+\midrule
+\texttt{arduino\_sensors\_readings\_total} & Counter & \texttt{sensor} & Leituras acumuladas\\
+\texttt{arduino\_sensors\_temperature\_celsius} & Gauge & \texttt{sensor} & Última temperatura (°C)\\
+\texttt{arduino\_sensors\_humidity\_percent} & Gauge & \texttt{sensor} & Última umidade (\%)\\
+\texttt{arduino\_sensors\_bus\_voltage\_volts} & Gauge & \texttt{sensor},\texttt{channel} & Última tensão (V)\\
+\texttt{arduino\_sensors\_current\_amperes} & Gauge & \texttt{sensor},\texttt{channel} & Última corrente (A)\\
+\texttt{arduino\_sensors\_up} & Gauge & --- & 1 = ativo / 0 = parado\\
+\bottomrule
+\end{tabular}
+\caption{Métricas expostas em \texttt{http://<host>:9090/metrics}.}
+\end{table}
+
+%=====================================================================
+\section{Passos para execução da aplicação}\label{sec:execucao}
+
+\subsection{Pré-requisitos}
+
+\begin{itemize}[nosep]
+  \item \textbf{Host:} Python 3.9 ou superior, acesso SSH à rede do Raspberry Pi e,
+        opcionalmente, \texttt{arduino-cli} instalado localmente.
+  \item \textbf{Raspberry Pi:} Python 3, \texttt{pip3}, \texttt{arduino-cli},
+        usuário com permissão de leitura na porta serial (grupo \texttt{dialout}).
+  \item \textbf{Arduino:} conectado por USB \textbf{ao Raspberry Pi} (o \emph{deploy}
+        do \emph{sketch} é executado no Pi, não no host).
+\end{itemize}
+
+\subsection{Passo 1 --- Clonar e instalar no host}
+
+\begin{lstlisting}[style=shell, caption={Instalação do pacote no host.}]
+cd ArduinoSensorsRemote
+pip install -e ".[dev]"
+pip install asyncssh          # dependencia do deployer SSH
+\end{lstlisting}
+
+\subsection{Passo 2 --- Ajustar o \texttt{settings.toml}}
+
+Confirme, no mínimo, os parâmetros a seguir antes do \emph{deploy}:
+
+\begin{lstlisting}[language=Python, caption={Parâmetros essenciais do \texttt{settings.toml}.}]
+[arduino]
+port     = "/dev/ttyUSB0"        # porta serial NO RASPBERRY PI
+fqbn     = "arduino:avr:uno"     # placa alvo
+sketch   = "lna_case"            # pasta do sketch a compilar/gravar
+baud_rate = 115200
+libraries = ["DHT sensor library", "Adafruit Unified Sensor",
+             "Adafruit INA3221 Library", "Adafruit BusIO"]
+
+[raspberry]
+host       = "192.168.10.7"      # IP do Raspberry Pi
+ssh_port   = 22
+user       = "uirapuru"
+ssh_key    = ""                  # vazio => sera pedida a senha
+remote_dir = "/home/uirapuru/arduino-sensors-stream"
+
+[sensors]
+active = ["serial_json"]         # sensor ativo por padrao
+drop_failed_sensors = false      # false = continua tentando apos falha
+
+[sensors.serial_json]
+port      = "/dev/ttyUSB0"
+baud_rate = 115200
+timeout   = 2.0
+interval  = 1.0
+
+[streaming]
+protocol = "tcp"
+address  = "tcp://0.0.0.0:5556"  # bind no Pi
+
+[metrics]
+port = 9090
+path = "/metrics"
+healthcheck = true
+\end{lstlisting}
+
+\subsection{Passo 3 --- \emph{Deploy} completo}
+
+\begin{lstlisting}[style=shell, caption={\emph{Deploy} do payload, do \emph{sketch} e inicialização do servidor.}]
+arduino-sensors-stream deploy-raspberry
+\end{lstlisting}
+
+O comando executa, em ordem:
+\begin{enumerate}[nosep]
+  \item \texttt{deploy\_payload()} --- empacota, envia por SFTP, extrai e instala
+        dependências Python no Pi;
+  \item \texttt{deploy\_arduino(cfg)} --- no Pi: \texttt{core install arduino:avr},
+        instalação das bibliotecas, \texttt{compile} e \texttt{upload};
+  \item \texttt{start\_server()} --- copia o \texttt{settings.toml}, grava o
+        \emph{PID} e sobe o servidor com \texttt{nohup} (log em \texttt{server.log}).
+\end{enumerate}
+
+\emph{Alternativa:} para gravar apenas o \emph{sketch} a partir do host,
+\begin{lstlisting}[style=shell]
+arduino-sensors-stream deploy-arduino
+arduino-sensors-stream deploy-arduino --sketch ./caminho/do/sketch
+\end{lstlisting}
+
+\subsection{Passo 4 --- Iniciar a aplicação no host}
+
+\begin{lstlisting}[style=shell, caption={Início do receptor TCP e do servidor de métricas.}]
+arduino-sensors-stream listen                 # nivel INFO
+arduino-sensors-stream -v listen -c .\settings.toml   # nivel DEBUG
+\end{lstlisting}
+
+Verificações rápidas:
+
+\begin{lstlisting}[style=shell, caption={Verificação de saúde e métricas.}]
+curl http://localhost:9090/health     # -> {"status": "ok"}
+curl http://localhost:9090/metrics    # -> texto no formato Prometheus
+\end{lstlisting}
+
+\subsection{Passo 5 --- Encerrar a aplicação}
+
+\begin{itemize}[nosep]
+  \item \textbf{Host:} pressione \texttt{Ctrl+C} no terminal do \texttt{listen};
+        o tratador de sinal chama \texttt{app.stop()}, que zera o \emph{gauge}
+        \texttt{arduino\_sensors\_up}, fecha o receptor e desliga o servidor de
+        métricas.
+  \item \textbf{Raspberry Pi:} encerra o servidor graciosamente pelo \emph{PID file}:
+\end{itemize}
+
+\begin{lstlisting}[style=shell, caption={Encerramento do servidor no Raspberry Pi.}]
+arduino-sensors-stream stop-raspberry
+# ou manualmente:
+kill $(cat /home/uirapuru/arduino-sensors-stream/server.pid)
+\end{lstlisting}
+
+\subsection{Passo 6 --- Solução de problemas}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}p{6.4cm}p{8.2cm}@{}}
+\toprule
+\textbf{Sintoma} & \textbf{Causa provável / ação}\\
+\midrule
+\texttt{ModuleNotFoundError: asyncssh} & \texttt{pip install asyncssh} no host.\\
+\addlinespace
+Falha ao pedir senha SSH & Preencha \texttt{raspberry.ssh\_key} para autenticação por
+chave, ou verifique o IP e a porta.\\
+\addlinespace
+\texttt{arduino-cli not found} & O \emph{deployer} usa caminho fixo
+\texttt{/home/uirapuru/local/bin/arduino-cli}; ajuste o caminho no código ou
+coloque o binário no \texttt{PATH} do Pi.\\
+\addlinespace
+Sem leituras no host & Verifique se o servidor do Pi está ativo
+(\texttt{ps aux | grep server.py}), se a porta 5556 está aberta no \emph{firewall} e se
+\texttt{streaming.address} coincide entre Pi e host.\\
+\addlinespace
+\texttt{TimeoutError: No data received} & Arduino não está enviando dados: confirme a
+porta serial, o \emph{baud rate} (115200) e se o \emph{sketch} foi gravado.\\
+\addlinespace
+Métricas de temperatura/corrente zeradas & Ver
+Seção~\ref{sec:avaliacao} (divergência de esquema entre o JSON do \emph{sketch} e o
+analisador de métricas).\\
+\bottomrule
+\end{tabular}
+\caption{Problemas comuns e ações recomendadas.}
+\end{table}
+
+%=====================================================================
+\section{Avaliação dos dados esperados (JSON no computador)}\label{sec:avaliacao}
+
+Esta seção descreve o que deve ser observado no fluxo JSON recebido no computador,
+tanto para validar a integridade do sistema quanto para detectar anomalias físicas
+nos sensores.
+
+\subsection{Estrutura esperada da mensagem}
+
+Cada mensagem é um objeto JSON em uma única linha. O campo \texttt{timestamp} é
+acrescentado pelo \texttt{PayloadServer}; todos os demais vêm do \emph{sketch}.
+
+\begin{lstlisting}[language=json, caption={Exemplo de leitura completa e válida.}]
+{
+  "sensor": "INA_CASE",
+  "timestamp": 1758403200.412,
+  "dht11": { "t_c": 24.35, "rh": 46.80 },
+  "ina3221": {
+    "i2c_address": "0x40",
+    "channel_1": { "bus_voltage_v": 5.012, "shunt_voltage_mv": 12.340, "current_a": 0.123400 },
+    "channel_2": { "bus_voltage_v": 5.004, "shunt_voltage_mv": 8.210,  "current_a": 0.082100 },
+    "channel_3": { "bus_voltage_v": 3.301, "shunt_voltage_mv": -2.150, "current_a": -0.021500 }
+  }
+}
+\end{lstlisting}
+
+\begin{lstlisting}[language=json, caption={Exemplo de leitura com falha de sensor
+(\texttt{null} preserva a validade do JSON).}]
+{
+  "sensor": "INA_CASE",
+  "timestamp": 1758403201.428,
+  "dht11": { "t_c": null, "rh": null },
+  "ina3221": {
+    "i2c_address": "0x40",
+    "channel_1": { "bus_voltage_v": 5.010, "shunt_voltage_mv": 12.300, "current_a": 0.123000 },
+    "channel_2": { "bus_voltage_v": null,  "shunt_voltage_mv": null,   "current_a": null },
+    "channel_3": { "bus_voltage_v": 3.300, "shunt_voltage_mv": -2.100, "current_a": -0.021000 }
+  }
+}
+\end{lstlisting}
+
+\subsection{Dicionário de campos e faixas esperadas}
+
+\begin{longtable}{@{}p{5.0cm}p{1.9cm}p{2.6cm}p{5.1cm}@{}}
+\toprule
+\textbf{Campo} & \textbf{Tipo} & \textbf{Faixa esperada} & \textbf{Observação}\\
+\midrule
+\endhead
+\texttt{sensor} & string & \texttt{"INA\_CASE"} & Identificador lógico do conjunto
+(caso do LNA).\\
+\addlinespace
+\texttt{timestamp} & float & epoch (s) & Inserido pelo Pi; use para calcular a taxa
+efetiva de amostragem ($\approx 1$~Hz).\\
+\addlinespace
+\texttt{dht11.t\_c} & float ou \texttt{null} & $0$ a \SI{50}{\celsius} ($\pm\SI{2}{\celsius}$)
+& Fora dessa faixa indica erro de leitura ou ambiente extremo.\\
+\addlinespace
+\texttt{dht11.rh} & float ou \texttt{null} & $20$ a $80\,\%$ ($\pm5\,\%$)
+& Valores de $0$ ou $100\,\%$ são típicos de falha de comunicação.\\
+\addlinespace
+\texttt{ina3221.i2c\_address} & string & \texttt{"0x40"} & Deve corresponder ao
+\texttt{i2c\_address} configurado.\\
+\addlinespace
+\texttt{ina3221.channel\_N.bus\_voltage\_v} & float ou \texttt{null}
+& $0$ a \SI{26}{\volt} (LSB \SI{8}{\milli\volt}) & Tensão do barramento do canal $N$.\\
+\addlinespace
+\texttt{ina3221.channel\_N.shunt\_voltage\_mv} & float ou \texttt{null}
+& $\pm\SI{163.84}{\milli\volt}$ (LSB \SI{40}{\micro\volt})
+& Tensão sobre o resistor de \emph{shunt}. O sinal indica o sentido da corrente.\\
+\addlinespace
+\texttt{ina3221.channel\_N.current\_a} & float ou \texttt{null}
+& $\pm\SI{1.64}{\ampere}$ com $R=\SI{0.1}{\ohm}$
+& $I = V_{\text{shunt, mV}}/1000 / R_{\text{shunt}}$.\\
+\bottomrule
+\caption{Dicionário de dados e valores esperados.}
+\end{longtable}
+
+\subsection{Checklist de avaliação}
+
+\begin{enumerate}
+  \item \textbf{Taxa de amostragem:} as mensagens devem chegar a $\approx 1$~Hz,
+        com jitter baixo. Calcule a diferença entre \texttt{timestamp} consecutivos.
+  \item \textbf{Continuidade:} ausência de mensagens por mais de 3--5~s indica queda
+        do enlace TCP, travamento do Pi ou perda de comunicação serial.
+  \item \textbf{Proporção de nulos:} percentual de campos \texttt{null} deve ser
+        baixo e estável. Aumento súbito de \texttt{dht11.*} nulo aponta problema na
+        fiação ou no tempo de leitura do DHT11.
+  \item \textbf{Coerência física:} temperatura do LNA deve ser estável e próxima da
+        ambiente somada ao autoaquecimento esperado; correntes devem variar de forma
+        correlacionada com o estado operacional do receptor.
+  \item \textbf{Consistência tensão/corrente:} $I \approx V_{\text{shunt}}/R$ deve
+        ser verificado de forma independente; \texttt{bus\_voltage\_v} próximo de zero
+        com corrente nula indica canal sem alimentação.
+  \item \textbf{Tendência térmica:} a temperatura \emph{não} deve apresentar
+        rampa ascendente contínua após longos períodos --- isso sugere
+        confinamento térmico do invólucro (ver Seção~\ref{sec:melhorias}).
+\end{enumerate}
+
+\subsection{Registro do fluxo em arquivo para análise}
+
+Para avaliar os dados fora do \emph{stream} ao vivo, é útil persistir as mensagens em
+um arquivo JSON por linha (\emph{JSON Lines}). Um capturador mínimo:
+
+\begin{lstlisting}[language=Python, caption={\texttt{tools/capture\_stream.py} --- grava o fluxo TCP em \texttt{stream.jsonl}.}]
+import json, socket, sys, time
+
+HOST, PORT = "192.168.10.7", 5556
+out = sys.argv[1] if len(sys.argv) > 1 else "stream.jsonl"
+
+with socket.create_connection((HOST, PORT)) as s, open(out, "a", encoding="utf-8") as fh:
+    buf = b""
+    while True:
+        chunk = s.recv(4096)
+        if not chunk:
+            break
+        buf += chunk
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            text = line.decode("utf-8", errors="replace").strip()
+            if not text:
+                continue
+            try:
+                json.loads(text)             # valida antes de gravar
+                fh.write(text + "\n")
+                fh.flush()
+            except json.JSONDecodeError as exc:
+                print(f"[!] JSON invalido descartado: {exc}", file=sys.stderr)
+\end{lstlisting}
+
+\emph{Alternativas sem escrever código:} redirecione a saída de \emph{log} em nível
+\texttt{DEBUG} (\texttt{arduino-sensors-stream -v listen}) ou use
+\texttt{ncat 192.168.10.7 5556}.
+
+\subsection{Script de avaliação quantitativa}
+
+O \emph{script} abaixo resume estatísticas de um \texttt{stream.jsonl} e aponta
+anomalias, servindo como base para um relatório automático de qualidade de dados.
+
+\begin{lstlisting}[language=Python, caption={\texttt{tools/evaluate\_stream.py} --- avaliação do JSON coletado.}]
+import json, statistics as st
+
+TEMPERATURE_RANGE = (0.0, 50.0)     # DHT11
+HUMIDITY_RANGE    = (20.0, 80.0)    # DHT11
+BUS_VOLTAGE_RANGE = (0.0, 26.0)     # INA3221
+SHUNT_MV_LIMIT    = 163.84          # INA3221
+
+rows, nulls, total_fields, intervalos = [], 0, 0, []
+
+with open("stream.jsonl", encoding="utf-8") as fh:
+    for line in fh:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            pass
+
+for r in rows:
+    total_fields += 1
+    if r.get("dht11", {}).get("t_c") is None:
+        nulls += 1
+
+print(f"total de leituras : {len(rows)}")
+if not rows:
+    raise SystemExit("Nenhuma leitura valida encontrada.")
+
+# taxa de amostragem
+ts = [r["timestamp"] for r in rows if "timestamp" in r]
+intervalos = [b - a for a, b in zip(ts, ts[1:])]
+print(f"intervalo medio    : {st.mean(intervalos):.3f} s")
+print(f"intervalo maximo   : {max(intervalos):.3f} s")
+
+# temperatura / umidade
+temp = [r["dht11"]["t_c"] for r in rows if r.get("dht11", {}).get("t_c") is not None]
+hum  = [r["dht11"]["rh"]  for r in rows if r.get("dht11", {}).get("rh")  is not None]
+
+if temp:
+    print(f"temperatura        : min={min(temp):.2f}  max={max(temp):.2f}  "
+          f"media={st.mean(temp):.2f} C")
+
+# corrente e tensao por canal
+for ch in (1, 2, 3):
+    cur = [r["ina3221"][f"channel_{ch}"]["current_a"] for r in rows
+           if r.get("ina3221", {}).get(f"channel_{ch}", {}).get("current_a") is not None]
+    bus = [r["ina3221"][f"channel_{ch}"]["bus_voltage_v"] for r in rows
+           if r.get("ina3221", {}).get(f"channel_{ch}", {}).get("bus_voltage_v") is not None]
+    if cur:
+        print(f"canal {ch} corrente : min={min(cur):.4f}  max={max(cur):.4f}  A")
+    if bus:
+        print(f"canal {ch} tensao   : min={min(bus):.3f}  max={max(bus):.3f}  V")
+
+# verificacoes de faixa
+def fora(valores, faixa):
+    return [v for v in valores if not (faixa[0] <= v <= faixa[1])]
+
+if temp:
+    alerta = fora(temp, TEMPERATURE_RANGE)
+    print(f"[{'OK ' if not alerta else 'AVISO'}] temperatura dentro da faixa: "
+          f"{len(temp) - len(alerta)}/{len(temp)}")
+\end{lstlisting}
+
+\subsection{Formatos de mensagem aceitos pelo analisador de métricas}
+
+O \texttt{MetricsServer} aceita \textbf{dois formatos} de mensagem, o que o torna
+compatível tanto com o \emph{sketch} atual quanto com leitores que emitam uma grandeza
+por mensagem:
+
+\begin{enumerate}[nosep]
+  \item \textbf{Aninhado (\emph{envelope})} --- formato emitido por
+        \texttt{lna\_case.ino}: o campo \texttt{sensor} traz apenas o rótulo do
+        conjunto (\texttt{INA\_CASE}) e as grandezas ficam nas seções \texttt{dht11}
+        e \texttt{ina3221.channel\_N}.
+  \item \textbf{Achatado} --- um sensor por mensagem, com as grandezas no nível raiz
+        (\texttt{\{"sensor": "INA3221", "channel\_1": \{...\}\}}),
+        formato usado pelos leitores \texttt{dht11.py} e \texttt{ina3221.py}.
+\end{enumerate}
+
+Para cada sensor identificado na mensagem, o analisador incrementa
+\texttt{arduino\_sensors\_readings\_total\{sensor\}} e atualiza os \emph{gauges}
+correspondentes, sempre com os rótulos canônicos \texttt{sensor="DHT11"} e
+\texttt{sensor="INA3221"}. Os nomes de campo do DHT11 são normalizados, aceitando
+tanto \texttt{t\_c}/\texttt{rh} (usados no \emph{sketch}) quanto
+\texttt{temperature\_c}/\texttt{humidity\_pct} (usados pelos leitores Python).
+
+Assim, a mensagem de exemplo desta seção produz $+1$ em
+\texttt{readings\_total\{sensor="DHT11"\}}, $+1$ em
+\texttt{readings\_total\{sensor="INA3221"\}} e valores atualizados em
+\texttt{temperature\_celsius}, \texttt{humidity\_percent},
+\texttt{bus\_voltage\_volts} e \texttt{current\_amperes}. Seções nulas (falha de
+um sensor) são ignoradas sem impedir a leitura da outra seção, e mensagens sem
+grandezas reconhecidas (por exemplo o aviso de \emph{boot} do \emph{sketch}) são
+apenas contabilizadas. O fluxo TCP/JSON é independente dessa conversão e pode ser
+avaliado com os \emph{scripts} desta seção.
+
+%=====================================================================
+\section{Análise de um dia de leitura}\label{sec:analise}
+
+Esta seção descreve as ferramentas desenvolvidas em \texttt{tools/} para responder a
+duas perguntas ao final de uma campanha de observação:
+
+\begin{enumerate}[nosep]
+  \item os LNAs operaram com seus \textbf{valores nominais, sem saturação}, durante a
+        medição de RF da corneta?
+  \item em que \textbf{horário} apareceram os dados anormais?
+\end{enumerate}
+
+\subsection{Ferramentas}
+
+\begin{longtable}{@{}p{4.2cm}p{10.4cm}@{}}
+\toprule
+\textbf{Arquivo} & \textbf{Função}\\
+\midrule
+\endhead
+\texttt{tools/log\_stream.py} & Grava o stream TCP em NDJSON rotacionado por dia, com
+reconexão automática, quarentena de linhas inválidas e metadados de integridade.\\
+\addlinespace
+\texttt{tools/analyze\_day.py} & Analisa o dia gravado: veredito por canal e tabela de
+eventos anômalos com horário local.\\
+\addlinespace
+\texttt{tools/plot\_day.py} & Gera os gráficos (temperaturas, correntes, tensões, mapa
+de calor horário, correlações) e a matriz de Pearson.\\
+\addlinespace
+\texttt{tools/lna\_limits.toml} & Valores nominais, limites absolutos, resolução dos
+sensores e parâmetros de detecção.\\
+\addlinespace
+\texttt{tools/make\_synthetic\_day.py} & Gera um dia sintético com anomalias
+conhecidas, para validar o analisador sem depender do telescópio.\\
+\addlinespace
+\texttt{tools/observacoes\_rf.csv} & Agenda das janelas de observação de RF, para
+correlacionar com os eventos detectados.\\
+\bottomrule
+\caption{Ferramentas de registro e análise.}
+\end{longtable}
+
+\subsection{Algoritmo}
+
+O fluxo é dividido em seis etapas:
+
+\begin{enumerate}
+  \item \textbf{Carregar e normalizar:} leitura do NDJSON aceitando tanto o envelope
+        aninhado do \emph{sketch} (\texttt{dht11}/\texttt{ina3221}) quanto o formato
+        achatado com um sensor por mensagem.
+  \item \textbf{Qualidade:} intervalo de amostragem mediano, lacunas temporais,
+        leituras ausentes e disponibilidade do enlace.
+  \item \textbf{Referência:} mediana do dia e \emph{nível local} por minuto, obtido
+        por mediana móvel centrada. O sigma do ruído é medido nos resíduos
+        (amostra $-$ nível local), já com a deriva lenta removida.
+  \item \textbf{Detecção:} aplicada grandeza por grandeza, na seguinte ordem de
+        prioridade:
+        \begin{enumerate}[nosep]
+          \item limite absoluto configurado (ex.: corrente acima de
+                \SI{0.180}{\ampere});
+          \item desvio absoluto em relação ao nível local;
+          \item critério estatístico ($z >$ limiar), respeitando a resolução do
+                sensor;
+          \item tendência térmica acima do limite em \si{\celsius\per\hour};
+          \item lacuna de aquisição;
+          \item mensagem inteira repetida (\emph{serial} travada).
+        \end{enumerate}
+  \item \textbf{Agrupar:} sinalizações próximas da mesma grandeza e natureza são
+        fundidas em um \emph{evento} com início, fim, duração, número de amostras e
+        valor extremo.
+  \item \textbf{Veredito:} banda nominal por canal, tabela horária e cruzamento com
+        as janelas de RF.
+\end{enumerate}
+
+\subsection{Duas decisões de projeto que evitaram resultados falsos}
+
+A validação com dados sintéticos expôs dois problemas que só aparecem em dados reais
+de longa duração, e que exigiram mudança no algoritmo.
+
+\subsubsection{A deriva natural não pode virar anomalia}
+
+Temperatura e umidade variam naturalmente vários graus ao longo de 24 horas. Comparar
+cada amostra com uma referência \emph{fixa} calculada no início do dia faz com que
+toda a variação diurna seja classificada como desvio. Na primeira versão, isso produziu
+\textbf{174 eventos falsos} em um dia sintético.
+
+A solução foi comparar cada amostra com um \textbf{nível local} (mediana móvel de
+61 minutos) em vez de um valor fixo. Como a mediana é robusta, um evento anômalo que
+ocupa menos da metade da janela não desloca a própria referência, e a detecção passa a
+medir o afastamento em relação ao \emph{ponto de operação daquele momento}. Os 174
+eventos falsos caíram para 5.
+
+\subsubsection{A resolução do sensor limita o que é detectável}
+
+O DHT11 tem resolução de \SI{1}{\celsius} e 1~ponto percentual; o barramento do
+INA3221 tem LSB de \SI{8}{\milli\volt}. Em sinais quantizados, o sigma medido do
+ruído fica \emph{menor} que um degrau do próprio sensor, e o detector passa a marcar
+como anomalia cada salto de quantização (tipicamente 1--7 mV), gerando milhares de
+falsos positivos.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Grandeza} & \textbf{Resolução} & \textbf{Desvio tolerado}\\
+\midrule
+Temperatura (DHT11) & \SI{1}{\celsius} & \SI{3}{\celsius}\\
+Umidade relativa (DHT11) & 1~p.p. & 5~p.p.\\
+Tensão de barramento (INA3221) & \SI{8}{\milli\volt} & \SI{0.25}{\volt}\\
+Corrente (shunt \SI{0.1}{\ohm}) & \SI{0.4}{\milli\ampere} & \SI{20}{\milli\ampere}\\
+\bottomrule
+\end{tabular}
+\caption{Resolução dos sensores e desvio absoluto tolerado.}
+\end{table}
+
+Foram introduzidos então dois mecanismos: a \textbf{resolução} funciona como piso do
+sigma e como menor variação investigável (nenhuma detecção abaixo de um degrau do
+sensor), e o \textbf{desvio tolerado} é um critério absoluto, independente da
+estatística, que continua válido mesmo quando o ruído medido é praticamente zero.
+
+\subsubsection{Persistência mínima}
+
+Um detector puramente estatístico sempre aponta em torno de $0{,}5\,\%$ das amostras
+de ruído gaussiano como \emph{outliers}. Para que isso não polua o relatório, um
+evento só é considerado falha se durar pelo menos \texttt{min\_event\_seconds} e
+persistir por \texttt{min\_event\_samples} amostras. Lacunas são isentas do requisito
+de amostras, pois um único registro representa um intervalo inteiro sem dados. As
+demais sinalizações continuam listadas como \emph{informativas}, sem entrar na
+conclusão sobre saturação.
+
+\subsection{Validação}
+
+O gerador sintético planta cinco anomalias e registra o horário de cada uma em
+\texttt{injected.json}. O analisador encontrou exatamente os eventos plantados:
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Plantado} & \textbf{Horário} & \textbf{Detectado como}\\
+\midrule
+Sobrecorrente no CH2 & 14:30--14:45 & \texttt{OVERCURRENT} + \texttt{OVERHEAT} +
+\texttt{THERMAL\_RISE}\\
+Afundamento no CH3 & 17:00--17:02 & \texttt{VOLTAGE\_SAG}\\
+Queda de consumo no CH1 & 19:00--19:05 & \texttt{UNDERCURRENT} + \texttt{OVERHEAT}\\
+Lacuna de enlace & 21:00 (90 s) & \texttt{GAP}\\
+Falha do DHT11 & 04:12 & \texttt{MISSING} (informativo)\\
+\bottomrule
+\end{tabular}
+\caption{Anomalias plantadas e eventos detectados no dia sintético.}
+\end{table}
+
+O cruzamento com as janelas de RF demonstrou a leitura pretendida: a sessão que
+coincidiu com a sobrecorrente foi classificada como \texttt{ANOMALO}, enquanto as
+sessões cujos LNAs operaram normalmente foram classificadas como \texttt{NOMINAL}.
+
+A lógica mais delicada (normalização das mensagens, resolução de sensor, deriva lenta
+e mensagem congelada) está coberta por testes automatizados em
+\texttt{tests/test\_analysis.py}.
+
+\subsection{Gráficos e correlações}
+
+Concluída a análise numérica, a ferramenta \texttt{plot\_day.py} gera um conjunto de
+gráficos na pasta de saída indicada, recebendo opcionalmente o JSON produzido por
+\texttt{analyze\_day.py --json} para sombrear as janelas de anomalia detectadas.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}p{5.4cm}p{8.6cm}@{}}
+\toprule
+\textbf{Arquivo} & \textbf{Conteúdo}\\
+\midrule
+\texttt{01\_temperatura.png} & Temperatura em função do tempo: amostras, mediana por
+minuto e tendência, com as anomalias sombreadas.\\
+\addlinespace
+\texttt{02\_umidade.png} & Idem para a umidade relativa.\\
+\addlinespace
+\texttt{03\_correntes.png} & Corrente dos três canais, com os limites nominais
+tracejados.\\
+\addlinespace
+\texttt{04\_tensoes.png} & Tensão de barramento dos três canais.\\
+\addlinespace
+\texttt{05\_mapa\_calor\_horario.png} & \textbf{Intensidade horária}: hora $\times$
+grandeza, expressa em desvios-padrão da mediana do dia, permitindo comparar
+grandezas de unidades diferentes.\\
+\addlinespace
+\texttt{06\_correlacao\_*.png} & Dispersão temperatura $\times$ corrente de cada
+canal, com o coeficiente de Pearson.\\
+\addlinespace
+\texttt{07\_matriz\_correlacao.png} & Matriz completa de correlação.\\
+\bottomrule
+\end{tabular}
+\caption{Gráficos gerados por \texttt{tools/plot\_day.py}.}
+\end{table}
+
+A correlação é apresentada em duas versões, e a distinção é importante:
+
+\begin{itemize}[nosep]
+  \item \textbf{séries brutas} --- inclui a deriva comum do dia; coeficientes
+altos podem refletir apenas o ciclo térmico diurno, sem relação causal;
+  \item \textbf{resíduos} (deriva lenta removida, o mesmo nível local usado na
+detecção) --- mede se as grandezas realmente variam juntas.
+\end{itemize}
+
+Uma grandeza perfeitamente constante (por exemplo uma tensão quantizada em passos
+de \SI{8}{\milli\volt}, sem variação real) resulta em coeficiente indefinido,
+pois não há variância a correlacionar --- o que é o comportamento correto.
+
+\subsection{Diagnóstico de erro de escala}
+
+A causa mais frequente de ``todas as leituras anormais'' é erro de escala, e não
+falha do sensor. Foram identificadas duas origens independentes, que se
+multiplicam:
+
+\begin{enumerate}
+  \item \textbf{Conversão de unidades (1000$\times$).} A biblioteca
+\texttt{Adafruit\_INA3221} retorna a tensão de \emph{shunt} \textbf{em volts},
+como se confirma pelo próprio código da biblioteca,
+\texttt{(rawValue >> 3) * 40e-6}, e pela documentação de \texttt{getShuntVoltage()}
+(``the shunt voltage in volts''). O \emph{sketch} tratava o valor como milivolts e
+dividia por 1000, fazendo a corrente sair mil vezes menor: \SI{87}{\milli\ampere}
+apareciam como \SI{87}{\micro\ampere}.
+  \item \textbf{Valor físico do \emph{shunt} (10$\times$).} Um resistor de
+\SI{0.01}{\ohm} analisado como \SI{0.1}{\ohm} erra a corrente por dez vezes.
+\end{enumerate}
+
+Combinados, os dois fatores produzem exatamente o fator $10^4$ observado entre o
+valor esperado e o medido. A correção aplicada ao \emph{sketch} foi:
+
+\begin{itemize}[nosep]
+  \item usar $I = V_{\text{shunt}} / R$ diretamente, sem divisão por 1000;
+  \item detectar em tempo de execução a numeração de canais da biblioteca
+        (\texttt{0,1,2} nas versões atuais, \texttt{1,2,3} nas antigas), já que a
+        versão atual devolve \texttt{NaN} para o índice 3;
+  \item publicar \texttt{shunt\_voltage\_mv} no JSON, permitindo conferir a
+        grandeza contra uma medição de multímetro em segundos;
+  \item imprimir na linha de \emph{boot} a configuração efetiva
+        (\texttt{ina\_zero\_based} e os valores de \emph{shunt} usados).
+\end{itemize}
+
+O analisador também passou a emitir um alerta automático quando um canal permanece
+praticamente todo o período fora da banda nominal, sugerindo exatamente essas duas
+verificações.
+
+\subsection{Cadência de armazenamento}\label{sec:cadencia}
+
+O \emph{sketch} do Arduino amostra e transmite uma leitura crua a cada 30~s; o
+Raspberry acrescenta o \textit{timestamp}, grava no pendrive e só então publica
+pelo TCP. Nenhuma agregação acontece no Pi: uma falha em qualquer destino custa
+no máximo 30~s de dados, e a aquisição não disputa CPU com o envio.
+
+Cada destino recebe cerca de 2\,880 registros por dia ($\approx$1,2~MB), volume
+praticamente igual ao dos dados de 5~min da versão anterior, porque a taxa de
+amostragem caiu de 1~Hz para 1/30~Hz. A janela de 30~min usada na análise é
+produzida no pós-processamento (\texttt{tools/aggregate\_day.py}), que resume as
+leituras em média, mínimo e máximo de cada grandeza e preserva
+\texttt{window\_samples}, \texttt{window\_seconds} e os campos \texttt{*\_min} e
+\texttt{*\_max} esperados pelo analisador.
+
+\subsubsection{Adaptação dos limiares e força da evidência}
+
+Os limiares de \texttt{lna\_limits.toml} foram calibrados para aquisição a 1~Hz.
+O analisador recalcula os limiares a partir do intervalo mediano observado
+(regra: o evento precisa cobrir cerca de 1 minuto de dados) e distingue a força
+da evidência:
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}p{3.4cm}p{6.4cm}p{4.4cm}@{}}
+\toprule
+\textbf{Critério} & \textbf{Origem} & \textbf{Exigência}\\
+\midrule
+Limite absoluto & corrente acima de \texttt{current\_max\_a}, tensão abaixo de
+\texttt{bus\_voltage\_min\_v}, leitura nula, lacuna ou mensagem congelada & limiar
+normal de amostras\\
+\addlinespace
+Apenas estatístico & desvio $z$ em relação ao nível local & ao menos 2 amostras\\
+\bottomrule
+\end{tabular}
+\caption{Força da evidência exigida de cada tipo de evento.}
+\end{table}
+
+Sem essa distinção, em cadência baixa um único ponto de ruído estatístico passaria
+a ser reportado como falha. Na validação de um dia sintético com cadência de
+5 minutos, das 11 sinalizações detectadas, 2 eram ruído estatístico isolado
+(corretamente classificadas como informativas) e 9 eram violações de limite
+absoluto --- exatamente as cinco anomalias plantadas, com suas assinaturas
+térmicas correlacionadas.
+
+\subsection{Execução}
+
+\begin{lstlisting}[style=shell, caption={Registro e análise de um dia de leitura.}]
+# 1. registrar 24 h de leitura no host
+python tools/log_stream.py --host 192.168.10.7 --port 5556 --outdir data --hours 24
+
+# 2. analisar o dia gravado
+python tools/analyze_day.py \
+  --input data/2026-09-20 \
+  --limits tools/lna_limits.toml \
+  --observations tools/observacoes_rf_exemplo.csv \
+  --report out/relatorio_2026-09-20.md \
+  --json out/resultado_2026-09-20.json
+
+# 3. graficos e correlacoes
+python tools/plot_day.py --input data/2026-09-20 \
+  --events out/resultado_2026-09-20.json \
+  --outdir out/graficos_2026-09-20
+\end{lstlisting}
+
+\begin{lstlisting}[style=shell, caption={Validação sem o telescópio.}]
+python tools/make_synthetic_day.py --outdir data_synth --date 2026-09-20
+python tools/analyze_day.py --input data_synth/2026-09-20 \
+  --observations tools/observacoes_rf_exemplo.csv --report out/relatorio.md
+python -m pytest tests/test_analysis.py -v
+\end{lstlisting}
+
+%=====================================================================
+\section{Melhorias propostas}\label{sec:melhorias}
+
+Esta seção consolida as melhorias identificadas, incluindo as ações diretamente
+relacionadas à integridade física das medições e à convivência com a instrumentação de
+radiofrequência do radiotelescópio BINGO.
+
+\subsection{Conferência da fiação dos sensores e conectores}
+
+\begin{itemize}
+  \item \textbf{Inspeção visual e mecânica:} verificar continuidade de cada condutor,
+        ausência de oxidação, pinos mal crimpados e conectores parcialmente
+        encaixados. Cabos soltos produzem leituras intermitentes
+        (\texttt{null} esporádico) de difícil diagnóstico.
+  \item \textbf{Barramento I\textsuperscript{2}C:} confirmar SDA/SCL no par correto de
+        pinos, presença de \textbf{GND comum} entre Arduino, INA3221 e fonte, e
+        \emph{pull-ups} adequados. Verificar o endereço com
+        \texttt{i2cdetect -y 1} e comparar com \texttt{i2c\_address = 0x40}.
+  \item \textbf{DHT11:} conferir o pino de dados (pino 2 no \emph{sketch}), resistor
+        de \emph{pull-up} e comprimento do cabo. Cabos longos degradam o protocolo
+        \emph{one-wire} e explicam leituras \texttt{NaN}.
+  \item \textbf{Identificação:} etiquetar todos os canais (CH1/CH2/CH3) e cabos, para
+        que uma leitura anômala possa ser rastreada até o ponto físico
+        correspondente.
+  \item \textbf{Verificação cruzada:} medir as correntes com um multímetro em
+        \emph{série} com cada canal e comparar com \texttt{current\_a} reportado ---
+        valida simultaneamente o valor do resistor de \emph{shunt} e a calibração.
+\end{itemize}
+
+\subsection{Revisão dos códigos}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}p{5.4cm}p{4.4cm}p{4.8cm}@{}}
+\toprule
+\textbf{Item} & \textbf{Arquivo} & \textbf{Ação}\\
+\midrule
+Dependência \texttt{asyncssh} ausente no \texttt{pyproject.toml} (declara
+\texttt{paramiko}) & \texttt{pyproject.toml} & Adicionar \texttt{asyncssh} às
+dependências.\\
+\addlinespace
+Método \texttt{\_handle\_message} definido duas vezes & \texttt{main.py} &
+Remover a duplicata e manter a versão com tratamento genérico de exceção.\\
+\addlinespace
+Esquema JSON incompatível com as métricas & \texttt{metrics/prometheus.py} &
+\textbf{Corrigido}: \texttt{record\_reading()} passou a aceitar o envelope aninhado
+(\texttt{dht11}/\texttt{ina3221}) e os nomes \texttt{t\_c}/\texttt{rh}.\\
+\addlinespace
+Conversão de unidade da corrente do INA3221 &
+\texttt{arduino/lna\_case/lna\_case.ino} &
+\textbf{Corrigido}: a biblioteca Adafruit retorna a tensão de \emph{shunt} em volts
+(o \emph{sketch} dividia por 1000) e a numeração de canais passou a ser detectada
+em tempo de execução.\\
+\addlinespace
+Arquivo vazio & \texttt{raspberry/deployer\_async.py} & Remover ou implementar.\\
+\addlinespace
+Nome padrão do \emph{sketch} divergente (\texttt{ina\_case} vs \texttt{lna\_case}) &
+\texttt{raspberry/deployer.py} &
+\textbf{Corrigido}: valor padrão alinhado para \texttt{lna\_case}.\\
+\addlinespace
+Caminho do \texttt{arduino-cli} fixo no código & \texttt{raspberry/deployer.py} &
+Usar \texttt{arduino.cli\_path} da configuração.\\
+\addlinespace
+\texttt{signal.pause()} é exclusivo de Unix & \texttt{cli.py} &
+Usar \texttt{threading.Event().wait()} para portabilidade.\\
+\addlinespace
+\texttt{TCPReceiver} não reconecta automaticamente & \texttt{tcp\_stream.py} &
+Adicionar laço de reconexão com \emph{backoff}.\\
+\addlinespace
+Ausência de testes para o \emph{payload} do Pi & \texttt{tests/} &
+Cobrir \texttt{SerialJSONReader}, \texttt{PayloadServer} e \texttt{TCPPublisher}.\\
+\bottomrule
+\end{tabular}
+\caption{Itens de revisão de código priorizados.}
+\end{table}
+
+\subsection{Alimentação alternativa para o sensor INA3221}
+
+O INA3221 mede a corrente pela queda de tensão em um resistor de \emph{shunt}
+($\pm\SI{163.84}{\milli\volt}$, LSB de \SI{40}{\micro\volt}), portanto qualquer ruído
+na alimentação pode se acoplar à medição. Recomenda-se:
+
+\begin{itemize}
+  \item \textbf{Substituir fontes chaveadas por fonte linear} (ou LDO) dedicada para
+        o INA3221 e para a referência de alimentação do Arduino, reduzindo o
+        \emph{ripple} de comutação que se soma ao sinal de \emph{shunt}.
+  \item \textbf{Alimentação independente e isolada:} usar bateria ou fonte linear com
+        regulador de baixo ruído para o ramo de medição, mantendo o Arduino
+        alimentado separadamente --- evita que a corrente do microcontrolador (com
+        picos de comutação) flua pelo mesmo caminho dos \emph{shunts}.
+  \item \textbf{Desacoplamento e filtragem:} capacitores de \SI{100}{\nano\farad} e
+        \SI{10}{\micro\farad} próximos ao \emph{pin} de alimentação do INA3221 e
+        filtro RC/\emph{ferrite} na linha de alimentação.
+  \item \textbf{Resistores de \emph{shunt} de precisão:} utilizar componentes de
+        baixo coeficiente de temperatura ($\leq 50$~ppm/°C) e tolerância de $1\,\%$
+        ou melhor, pois o valor nominal de $R$ entra diretamente no cálculo da
+        corrente.
+  \item \textbf{Roteamento diferencial curto:} manter as trilhas dos terminais
+        $V_{\text{IN+}}$/$V_{\text{IN-}}$ curtas, simétricas e próximas (par
+        diferencial), longe de caminhos de RF.
+  \item \textbf{Proteção:} \emph{clamp} de tensão e diodos de proteção nos terminais
+        de medição, para sobrevivência a transitórios.
+\end{itemize}
+
+\subsection{Invólucro impresso em 3D, aterramento e blindagem RFI}
+
+\subsubsection{Requisitos}
+
+O invólucro precisa atender simultaneamente a três requisitos conflitantes:
+(i) permitir a dissipação de calor, (ii) não introduzir gradiente térmico que falseie
+a medição do DHT11 e (iii) confinar as emissões eletromagnéticas dos circuitos
+digitais, evitando que os cabos atuem como antenas e contaminem a banda de
+\SIrange{980}{1260}{\mega\hertz} do BINGO.
+
+\subsubsection{Projeto térmico do invólucro}
+
+\begin{itemize}
+  \item \textbf{Material:} preferir PETG ou ASA/ABS a PLA para peças expostas a
+        variação térmica; o PLA deforma-se a partir de $\approx\SI{60}{\celsius}$ e
+        tem menor estabilidade dimensional.
+  \item \textbf{Separação térmica:} alojar o Arduino, o Raspberry Pi e as fontes em
+        compartimento \emph{separado} do DHT11, com parede de separação. O sensor de
+        temperatura deve ficar próximo do ponto cujo valor se deseja conhecer
+        (o LNA), e \textbf{não} junto da eletrônica de aquisição.
+  \item \textbf{Ventilação:} grades de ventilação com caminho em zigue-zague
+        (\emph{labyrinth}), que permitem circulação de ar sem abrir uma janela
+        direta para radiação eletromagnética.
+  \item \textbf{Superfície e acabamento:} evitar peças com preenchimento
+        (\emph{infill}) muito denso junto ao sensor; paredes de $2$--\SI{3}{\milli\meter}
+        com pouca massa térmica reduzem o atraso na resposta.
+  \item \textbf{Montagem:} usar espaçadores (\emph{standoffs}) para não apoiar placas
+        diretamente sobre a parede impressa, garantindo circulação de ar nos dois
+        lados.
+  \item \textbf{Mas não aumentar a temperatura:} monitorar a série temporal de
+        \texttt{t\_c}; se houver rampa de aquecimento após fechar a caixa, aumentar a
+        ventilação e promover o afastamento dos componentes dissipativos.
+\end{itemize}
+
+\subsubsection{Aterramento}
+
+\begin{itemize}
+  \item \textbf{Ponto único de referência (``estrela''):} definir um único ponto de
+        aterramento do chassi e conectar a ele as blindagens, o GND lógico e o GND
+        de alimentação \emph{em um só lugar}, evitando laços de terra
+        (\emph{ground loops}) que se comportam como espiras captadoras.
+  \item \textbf{Blindagens aterradas apenas em uma extremidade} quando houver risco de
+        laço; no caso de cabos longos sujeitos a RF, avaliar aterramento em ambas as
+        pontas com capacitor de \emph{bypass} em uma delas.
+  \item \textbf{Plano de massa do invólucro:} revestir a face interna com malha
+        metálica ou fita de cobre interligada ao ponto único de terra.
+  \item \textbf{Medição do aterramento:} verificar a impedância de baixa frequência
+        (deve ser baixa e contínua) e a ausência de diferença de potencial entre
+        pontos de referência.
+  \item \textbf{Continuidade:} garantir continuidade ôhmica entre todas as partes
+        metálicas desconectáveis, usando molas de contato ou \emph{gaskets}
+        condutivas entre as tampas.
+\end{itemize}
+
+\subsubsection{Blindagem contra radiação dos cabos de RF}
+
+Os cabos que saem da antena corneta do radiotelescópio são caminhos privilegiados para
+acoplamento. As medidas a seguir são complementares:
+
+\begin{itemize}
+  \item \textbf{Cabos blindados e com trança de alta cobertura} ($\geq 90\,\%$) para
+        todos os sinais de sensor; preferir par trançado para leitura de
+        \emph{shunt}.
+  \item \textbf{Ferrites de supressão:} instalar contas de ferrite (\emph{clamp})
+        junto aos conectores de entrada e saída do invólucro, atuando como indutância
+        de modo comum e bloqueando correntes de RF induzidas na blindagem.
+  \item \textbf{Capacitores de passagem (\emph{feedthrough}):} toda linha que
+        atravessa a parede blindada deve entrar por um capacitor de passagem ligado ao
+        chassi, mantendo a continuidade da blindagem.
+  \item \textbf{Conectores metálicos montados na parede:} conectores com carcaça
+        metálica ligada ao chassi garantem continuidade da blindagem na transição.
+  \item \textbf{Separação física e roteamento:} afastar os cabos de sinal e de
+        alimentação dos cabos de RF, evitando trechos paralelos longos
+        (\emph{crosstalk}); cruzar em ângulo reto quando inevitável.
+  \item \textbf{Eliminação de antenas acidentais:} manter todos os condutores com
+        comprimento menor que $\lambda/20$ da maior frequência de interesse; na banda
+        do BINGO, $\lambda/20 \approx \SI{1.2}{\centi\meter}$ em
+        \SI{1260}{\mega\hertz}, o que exige cabos muito curtos --- sendo realista o
+        uso de blindagem e ferrites como estratégia principal.
+  \item \textbf{Redução de fontes internas de RFI:} desabilitar interfaces
+        desnecessárias do Raspberry Pi (Wi-Fi, Bluetooth) durante as observações,
+        evitar fontes chaveadas e usar \emph{clock} espalhado apenas se necessário.
+  \item \textbf{Enlace de dados imune:} substituir o enlace elétrico por
+        \textbf{fibra óptica} (conversor Ethernet--fibra ou USB--fibra) garante
+        isolamento galvânico completo e impede que o cabo de dados transporte RFI para
+        dentro do ambiente receptor.
+  \item \textbf{Validação em laboratório:} medir o espectro com analisador ou
+        \emph{software defined radio} com o sistema ligado e desligado, comparando os
+        níveis de ruído na faixa \SIrange{980}{1260}{\mega\hertz} --- este é o
+        critério objetivo de aceitação da solução de blindagem.
+\end{itemize}
+
+\subsection{Matriz de priorização}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}p{7.0cm}ccp{3.6cm}@{}}
+\toprule
+\textbf{Ação} & \textbf{Impacto} & \textbf{Esforço} & \textbf{Prioridade}\\
+\midrule
+Conferir fiação e conectores & Alto & Baixo & 1\\
+Substituir fonte chaveada por linear no INA3221 & Alto & Médio & 2\\
+Corrigir dependência \texttt{asyncssh} e duplicatas de código & Médio & Baixo & 2\\
+Reconexão automática no \texttt{TCPReceiver} & Médio & Médio & 3\\
+Blindagem, ferrites e aterramento em ponto único & Alto & Médio & 3\\
+Invólucro impresso em 3D com separação térmica & Médio & Alto & 4\\
+Enlace por fibra óptica & Alto & Alto & 4\\
+\bottomrule
+\end{tabular}
+\caption{Priorização das melhorias propostas.}
+\end{table}
+
+%=====================================================================
+\section{Referências e documentação oficial}\label{sec:referencias}
+
+\begin{thebibliography}{99}\small
+
+\bibitem{bingo-site}
+BINGO Telescope Consortium. \emph{BINGO --- Baryon Acoustic Oscillations from
+Integrated Neutral Gas Observations}.\\ \url{https://bingotelescope.org/}
+\\ Ver também \url{https://bingotelescope.org/instrumentation}
+
+\bibitem{bingo-uirapuru}
+BINGO Telescope Consortium. \emph{BINGO-Uirapuru --- protótipo de radiotelescópio na
+UFCG}.\\ \url{https://bingotelescope.org/uirapuru}
+
+\bibitem{arduino-docs}
+Arduino. \emph{Documentação oficial.}\\ \url{https://docs.arduino.cc/}
+\\ Placa UNO R3: \url{https://docs.arduino.cc/hardware/uno-rev3/}
+\\ Referência da linguagem: \url{https://docs.arduino.cc/language-reference/}
+
+\bibitem{arduino-cli}
+Arduino. \emph{arduino-cli --- documentação.}\\
+\url{https://arduino.github.io/arduino-cli/}
+
+\bibitem{dht11-datasheet}
+Aosong Electronics. \emph{DHT11 Humidity \& Temperature Sensor --- Datasheet}.\\
+\url{https://www.mouser.com/datasheet/2/758/DHT11-Technical-Data-Sheet-Translated-Version-1143054.pdf}
+
+\bibitem{dht-lib}
+Adafruit. \emph{DHT sensor library}.\\ \url{https://github.com/adafruit/DHT-sensor-library}
+
+\bibitem{adafruit-sensor}
+Adafruit. \emph{Adafruit Unified Sensor Driver}.\\
+\url{https://github.com/adafruit/Adafruit_Sensor}
+
+\bibitem{ina3221-ti}
+Texas Instruments. \emph{INA3221 --- Triple-Channel, High-Side Measurement,
+Shunt and Bus Voltage Monitor}.\\ \url{https://www.ti.com/product/INA3221}
+
+\bibitem{ina3221-adafruit}
+Adafruit. \emph{Adafruit INA3221 3-Channel Current Monitor --- Learn Guide}.\\
+\url{https://learn.adafruit.com/adafruit-ina3221-3-channel-current-monitor}
+\\ Biblioteca: \url{https://github.com/adafruit/Adafruit_INA3221}
+
+\bibitem{busio}
+Adafruit. \emph{Adafruit BusIO library}.\\
+\url{https://github.com/adafruit/Adafruit_BusIO}
+
+\bibitem{raspberry-docs}
+Raspberry Pi Foundation. \emph{Documentação oficial do Raspberry Pi}.\\
+\url{https://www.raspberrypi.com/documentation/}
+\\ Configuração de I\textsuperscript{2}C e GPIO:
+\url{https://www.raspberrypi.com/documentation/computers/configuration.html}
+
+\bibitem{firmata}
+Firmata. \emph{Protocolo Firmata}.\\ \url{https://firmata.org/}
+\\ Implementação Arduino: \url{https://github.com/firmata/arduino}
+
+\bibitem{pyfirmata2}
+B. Porr. \emph{pyfirmata2 --- Firmata client for Python}.\\
+\url{https://github.com/berndporr/pyfirmata2}
+
+\bibitem{pyserial}
+C. Liechti. \emph{pySerial --- documentação}.\\
+\url{https://pyserial.readthedocs.io/}
+
+\bibitem{smbus2}
+K. Herlaar. \emph{smbus2 --- documentação}.\\
+\url{https://smbus2.readthedocs.io/}
+
+\bibitem{asyncssh}
+R. Fenick. \emph{AsyncSSH --- documentação}.\\
+\url{https://asyncssh.readthedocs.io/}
+
+\bibitem{click}
+Pallets Projects. \emph{Click --- documentação}.\\
+\url{https://click.palletsprojects.com/}
+
+\bibitem{tomllib}
+Python Software Foundation. \emph{\texttt{tomllib} --- Parse TOML files}.\\
+\url{https://docs.python.org/3/library/tomllib.html}
+\\ \emph{tomli}: \url{https://github.com/hukkin/tomli}
+
+\bibitem{prometheus-python}
+Prometheus. \emph{Python client library}.\\
+\url{https://prometheus.github.io/client_python/}
+
+\bibitem{prometheus-docs}
+Prometheus. \emph{Documentação oficial}.\\
+\url{https://prometheus.io/docs/introduction/overview/}
+
+\bibitem{grafana}
+Grafana Labs. \emph{Grafana --- documentação}.\\
+\url{https://grafana.com/docs/}
+
+\end{thebibliography}
+
+\end{document}

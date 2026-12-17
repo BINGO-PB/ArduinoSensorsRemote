@@ -1,16 +1,12 @@
-"""Tests for TCP and ZMQ streaming."""
+"""Tests for TCP streaming."""
 
 from __future__ import annotations
 
 import json
-import socket
 import time
 import threading
 
-import pytest
-
 from ArduinoSensorsStream.streaming.tcp_stream import TCPPublisher, TCPReceiver, _parse_address
-from ArduinoSensorsStream.streaming.zmq_stream import ZMQPublisher, ZMQSubscriber
 
 
 class TestParseAddress:
@@ -87,39 +83,114 @@ class TestTCPPublisherReceiver:
         pub.stop()  # Should not raise
 
 
-class TestZMQStreaming:
-    def test_roundtrip(self):
-        """ZMQ publisher sends; subscriber receives."""
+def _wait_for(predicate, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+class TestTCPReceiverReconnect:
+    def test_start_does_not_fail_when_publisher_is_not_up_yet(self):
         received: list[str] = []
-        event = threading.Event()
-
-        def on_message(msg: str) -> None:
-            received.append(msg)
-            event.set()
-
-        pub = ZMQPublisher(address="tcp://0.0.0.0:15559", topic="test")
-        pub.start()
-        time.sleep(0.1)
-
-        sub = ZMQSubscriber(
-            address="tcp://localhost:15559",
-            topic="test",
-            callback=on_message,
+        recv = TCPReceiver(
+            "tcp://127.0.0.1:15559",
+            callback=received.append,
+            reconnect_initial_s=0.05,
+            reconnect_max_s=0.1,
         )
-        sub.start()
-        time.sleep(0.2)  # ZMQ needs a moment for subscription to propagate
+        recv.start()  # connection refused: must not raise
 
-        payload = json.dumps({"sensor": "INA3221", "channel_1": {"bus_voltage_v": 5.0}})
-        pub.publish(payload)
+        pub = TCPPublisher("tcp://127.0.0.1:15559")
+        pub.start()
+        try:
+            def delivered() -> bool:
+                pub.publish(json.dumps({"index": 1}))
+                return bool(received)
 
-        event.wait(timeout=3.0)
-        sub.stop()
-        pub.stop()
+            assert _wait_for(delivered)
+        finally:
+            recv.stop()
+            pub.stop()
 
-        assert len(received) >= 1
-        assert json.loads(received[0])["sensor"] == "INA3221"
+    def test_reconnects_after_the_publisher_restarts(self):
+        received: list[str] = []
+        pub = TCPPublisher("tcp://127.0.0.1:15560")
+        pub.start()
+        recv = TCPReceiver(
+            "tcp://127.0.0.1:15560",
+            callback=received.append,
+            reconnect_initial_s=0.05,
+            reconnect_max_s=0.1,
+        )
+        recv.start()
+        try:
+            assert _wait_for(lambda: pub.health_snapshot()["connected_clients"] == 1)
+            pub.publish(json.dumps({"phase": "before"}))
+            assert _wait_for(lambda: len(received) == 1)
 
-    def test_publish_without_start_raises(self):
-        pub = ZMQPublisher()
-        with pytest.raises(RuntimeError, match="not started"):
-            pub.publish("test")
+            pub.stop()
+            pub = TCPPublisher("tcp://127.0.0.1:15560")
+            pub.start()
+
+            def delivered_after_restart() -> bool:
+                pub.publish(json.dumps({"phase": "after"}))
+                return any('"after"' in message for message in received)
+
+            assert _wait_for(delivered_after_restart)
+        finally:
+            recv.stop()
+            pub.stop()
+
+    def test_idle_connection_is_dropped_and_reestablished(self):
+        pub = TCPPublisher("tcp://127.0.0.1:15561")
+        pub.start()
+        recv = TCPReceiver(
+            "tcp://127.0.0.1:15561",
+            callback=lambda _message: None,
+            reconnect_initial_s=0.05,
+            reconnect_max_s=0.1,
+            idle_timeout_s=0.2,
+        )
+        recv.start()
+        try:
+            # Sem dados, o receptor derruba a conexao ociosa e abre outra; o
+            # publicador (que so descarta clientes ao enviar) passa a ver 2.
+            assert _wait_for(lambda: pub.health_snapshot()["connected_clients"] >= 2)
+        finally:
+            recv.stop()
+            pub.stop()
+
+    def test_stop_while_disconnected_returns_promptly(self):
+        recv = TCPReceiver(
+            "tcp://127.0.0.1:15562",
+            callback=lambda _message: None,
+            reconnect_initial_s=5.0,
+        )
+        recv.start()
+        started = time.monotonic()
+        recv.stop()
+        assert time.monotonic() - started < 1.5
+
+    def test_callback_error_does_not_kill_the_receiver(self):
+        received: list[str] = []
+
+        def callback(message: str) -> None:
+            received.append(message)
+            if len(received) == 1:
+                raise RuntimeError("boom")
+
+        pub = TCPPublisher("tcp://127.0.0.1:15563")
+        pub.start()
+        recv = TCPReceiver("tcp://127.0.0.1:15563", callback=callback)
+        recv.start()
+        try:
+            assert _wait_for(lambda: pub.health_snapshot()["connected_clients"] == 1)
+            pub.publish(json.dumps({"n": 1}))
+            pub.publish(json.dumps({"n": 2}))
+            assert _wait_for(lambda: len(received) == 2)
+        finally:
+            recv.stop()
+            pub.stop()

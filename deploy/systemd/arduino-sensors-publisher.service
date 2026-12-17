@@ -1,0 +1,19 @@
+[Unit]
+Description=ArduinoSensorsStream payload publisher (Arduino serial -> TCP 5556)
+Documentation=file:///home/uirapuru/arduino-sensors-stream/README.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/home/uirapuru/arduino-sensors-stream
+Environment=PYTHONPATH=.
+ExecStart=/usr/bin/python3 payload/server.py --config /home/uirapuru/arduino-sensors-stream/settings.toml --pid-file /home/uirapuru/arduino-sensors-stream/server.pid
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=default.target

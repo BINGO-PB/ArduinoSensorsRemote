@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import signal
 import sys
@@ -55,20 +56,45 @@ def deploy_arduino(config: Optional[str], sketch: Optional[str]) -> None:
 
 @main.command("deploy-raspberry")
 @_CONFIG_OPTION
-def deploy_raspberry(config: Optional[str]) -> None:
+@click.option(
+    "--skip-arduino",
+    is_flag=True,
+    help="Nao reenvia o sketch do Arduino; apenas payload e servidor.",
+)
+def deploy_raspberry(config: Optional[str], skip_arduino: bool) -> None:
     """Deploy the sensor payload to the Raspberry Pi and start the server."""
     from ArduinoSensorsStream.config.settings import DEFAULT_SETTINGS_PATH
 
     cfg = load_settings(config)
-    settings_path = Path(config) if config else (
-        Path.cwd() / "settings.toml"
+    settings_path = (
+        Path(config)
+        if config
+        else (Path.cwd() / "settings.toml")
         if (Path.cwd() / "settings.toml").exists()
         else DEFAULT_SETTINGS_PATH
     )
-    settings_content = settings_path.read_text()
-    with RaspberryDeployer(cfg["raspberry"]) as deployer:
-        deployer.deploy_payload()
-        deployer.start_server(settings_content)
+
+    click.echo(f"Using settings: {settings_path}")
+
+    settings_content = settings_path.read_text(encoding="utf-8")
+    if not settings_content.endswith("\n"):
+        settings_content += "\n"
+
+
+    async def _run() -> None:
+        async with RaspberryDeployer(cfg["raspberry"]) as deployer:
+            await deployer.deploy_payload()
+            # Reiniciar o servidor nao exige regravar o sketch. Pular o upload
+            # tambem evita disputar a porta serial com o proprio servidor, que
+            # e a causa mais comum de falha de handshake do bootloader.
+            if skip_arduino:
+                click.echo("Sketch do Arduino preservado (--skip-arduino).")
+            else:
+                await deployer.deploy_arduino(cfg)
+            await deployer.start_server(settings_content)
+
+
+    asyncio.run(_run())
     click.echo("Raspberry Pi deploy complete and server started.")
 
 
@@ -77,8 +103,12 @@ def deploy_raspberry(config: Optional[str]) -> None:
 def stop_raspberry(config: Optional[str]) -> None:
     """Stop the payload server running on the Raspberry Pi."""
     cfg = load_settings(config)
-    with RaspberryDeployer(cfg["raspberry"]) as deployer:
-        deployer.stop_server()
+
+    async def _run() -> None:
+        async with RaspberryDeployer(cfg["raspberry"]) as deployer:
+            await deployer.stop_server()
+
+    asyncio.run(_run())
     click.echo("Raspberry Pi server stopped.")
 
 
@@ -100,3 +130,7 @@ def listen(config: Optional[str]) -> None:
 
     # Block until a signal arrives
     signal.pause()
+
+
+if __name__ == "__main__":
+    main()

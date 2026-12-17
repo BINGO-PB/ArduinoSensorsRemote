@@ -1,65 +1,128 @@
 # ArduinoSensorsStream configuration file
 
 [arduino]
-# arduino-cli board FQBN (Fully Qualified Board Name)
-fqbn = "arduino:avr:uno"
-# Serial port the Arduino is connected to on the Raspberry Pi
 port = "/dev/ttyUSB0"
-# Baud rate for serial communication
-baud_rate = 57600
-# Path to the arduino-cli executable (leave empty to use PATH)
+fqbn = "arduino:avr:uno"
+sketch = "lna_case"
+baud_rate = 115200
 cli_path = ""
-# Extra libraries to install via arduino-cli
-libraries = ["Firmata"]
+libraries = [
+  "DHT sensor library",
+  "Adafruit Unified Sensor",
+  "Adafruit INA3221 Library",
+  "Adafruit BusIO"
+]
 
 [raspberry]
-# Hostname or IP of the Raspberry Pi
-host = "raspberrypi.local"
-# SSH port
+host = "192.168.10.7"
 ssh_port = 22
-# SSH user
-user = "pi"
-# Path to SSH private key (leave empty to use SSH agent)
-ssh_key = ""
-# Remote directory where the payload will be deployed
-remote_dir = "/home/pi/arduino_sensors_stream"
+user = "uirapuru"
+ssh_key = "/home/lbarosi/.ssh/id_ed25519"
+remote_dir = "/home/uirapuru/arduino-sensors-stream"
 
 [sensors]
-# List of active sensors
-active = ["dht11", "ina3221"]
+active = ["serial_json"]
+drop_failed_sensors = false
+
+# ---------------------------------------------------------------------
+#  Campanha de medicao
+#
+#  duration_hours encerra sozinho o servidor do Pi (e, por padrao, o
+#  gravador do host) depois do tempo configurado. O relogio do Pi comeca
+#  na primeira leitura valida; 0 desabilita o limite.
+#
+#  A cadencia crua de 1 s vem do sketch (`SAMPLE_INTERVAL_MS` em
+#  arduino/lna_case/lna_case.ino) e precisa ser regravada no Arduino
+#  para valer.
+# ---------------------------------------------------------------------
+[campaign]
+duration_hours = 0.0
+
+[sensors.serial_json]
+port = "/dev/ttyUSB0"
+baud_rate = 115200
+timeout = 65.0
+interval = 0.1
+# Watchdog: depois de N timeouts consecutivos a porta e reaberta (isso tambem
+# reseta o Arduino via DTR). Sem isso, uma unica falha de serial/pendrive USB
+# deixa o servidor lendo para sempre de um handle morto.
+reopen_after_timeouts = 3
+reopen_cooldown_s = 120.0
+# O sketch envia uma leitura crua a cada 1 s. Silencio maior que 20 s (20
+# leituras perdidas) indica serial morta e autoriza reabrir a porta.
+stall_after_s = 20.0
 
 [sensors.dht11]
-# DHT11 sensor model identifier
 model = "DHT11"
-# Arduino digital pin the DHT11 data line is connected to
-pin = 4
-# Sampling interval in seconds
+pin = 2
 interval = 2.0
 
 [sensors.ina3221]
-# INA3221 sensor model identifier
 model = "INA3221"
-# I2C address (default: 0x40)
 i2c_address = 0x40
-# Channels to read (1, 2, 3)
 channels = [1, 2, 3]
-# Shunt resistance in Ohms per channel
 shunt_resistance = [0.1, 0.1, 0.1]
-# Sampling interval in seconds
 interval = 1.0
 
+# ---------------------------------------------------------------------
+#  Gravacao local redundante no Raspberry Pi (pendrive USB)
+#
+#  O armazenamento PADRAO continua sendo o host, via `tools/log_stream.py`.
+#  Esta secao e a rede de seguranca: se o host cair, o Pi continua gravando
+#  no pendrive, no mesmo formato. Depois, `tools/merge_days.py` une os dois
+#  conjuntos sem duplicar amostras e mostra exatamente qual intervalo so
+#  existia em um dos lados.
+#
+#  Descubra o ponto de montagem do pendrive com:
+#      lsblk -o NAME,LABEL,SIZE,MOUNTPOINT
+#  Monte o pendrive ANTES de iniciar a medicao. Se ele nao estiver montado,
+#  a gravacao cai para `fallback_path` (e avisa no log).
+# ---------------------------------------------------------------------
+[recording]
+enabled          = true
+path             = "/media/uirapuru/LNA_PENDRIVE/arduino-sensors-stream"
+fallback_path    = "/home/uirapuru/arduino-sensors-stream/data"
+min_free_mb      = 200
+flush_interval_s = 5.0
+meta_interval_s  = 60.0
+
 [streaming]
-# Protocol: "zmq" or "tcp"
-protocol = "zmq"
-# Address to bind/connect the stream
-address = "tcp://0.0.0.0:5555"
-# Topic prefix for ZMQ pub/sub
-topic = "sensors"
+protocol = "tcp"
+address = "tcp://0.0.0.0:5556"
+# Endereco usado pela aplicacao host para conectar ao publicador no Raspberry.
+receiver_address = "tcp://192.168.10.7:5556"
+# Sinal de vida publicado mesmo quando nao ha leitura nova. Com 3 s, o host
+# detecta queda em ~20 s (limite de inatividade) em vez de 1800 s.
+heartbeat_interval_s = 3.0
+# Sem leitura nova por mais que isso, o heartbeat marca acquisition.status =
+# "stalled". Com amostragem de 1 s, 20 s = 20 leituras perdidas.
+stall_after_s = 20.0
 
 [metrics]
-# Prometheus metrics HTTP server port
 port = 9090
-# Metrics endpoint path
 path = "/metrics"
-# Enable health check endpoint
 healthcheck = true
+
+# As leituras completas sao gravadas no PostgreSQL; a senha e fornecida
+# pela variavel de ambiente SENSOR_DB_PASSWORD (nao armazene a senha aqui).
+#
+# Topologia: a aplicacao (`listen` / `log_stream`) roda no bingo-02
+# (192.168.10.1) e o PostgreSQL fica no bingo-01 (192.168.10.100). 127.0.0.1
+# so funcionaria se o banco estivesse na MESMA maquina da aplicacao.
+[database]
+enabled = true
+host = "192.168.10.100"
+port = 5432
+dbname = "radioskysims"
+user = "radio"
+password_env = "SENSOR_DB_PASSWORD"
+
+# Forma de gravacao:
+#   store_raw = true            -> cada leitura crua em `sensor_readings`
+#   aggregate_window_s = 600    -> medias por janela alinhada de 10 min em
+#                                  `sensor_aggregates` (0 desabilita)
+# Com store_raw = false o banco guarda somente as janelas agregadas.
+store_raw = false
+aggregate_window_s = 600
+# Amostras minimas para gravar uma janela parcial (encerramento/restart).
+aggregate_min_samples = 1

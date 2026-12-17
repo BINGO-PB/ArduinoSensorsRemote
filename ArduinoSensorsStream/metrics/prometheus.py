@@ -6,7 +6,7 @@ import json
 import logging
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Any
+from typing import Any, Iterator
 
 from prometheus_client import (
     CollectorRegistry,
@@ -17,6 +17,18 @@ from prometheus_client import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Secoes aninhadas emitidas pelo sketch do Arduino (ver
+# ``arduino/lna_case/lna_case.ino``) mapeadas para os nomes internos dos sensores.
+_NESTED_SECTIONS: dict[str, str] = {"dht11": "DHT11", "ina3221": "INA3221"}
+
+# Nomes de campo alternativos para as grandezas do DHT11: o sketch usa ``t_c``/``rh``
+# enquanto o ``DHT11Reader`` usa ``temperature_c``/``humidity_pct``.
+_TEMPERATURE_KEYS = ("temperature_c", "t_c")
+_HUMIDITY_KEYS = ("humidity_pct", "rh")
+
+# Nomes canonicos dos sensores suportados.
+_KNOWN_SENSORS = frozenset({"DHT11", "INA3221"})
 
 
 class MetricsServer:
@@ -29,6 +41,11 @@ class MetricsServer:
     - ``arduino_sensors_bus_voltage_volts`` – latest INA3221 bus voltage per channel.
     - ``arduino_sensors_current_amperes`` – latest INA3221 current per channel.
     - ``arduino_sensors_up`` – 1 when the streaming service is running, 0 otherwise.
+
+    ``record_reading()`` aceita tanto o envelope aninhado emitido pelo
+    ``lna_case.ino`` (``{"sensor": "INA_CASE", "dht11": {...}, "ina3221": {...}}``)
+    quanto o formato achatado com um sensor por mensagem
+    (``{"sensor": "INA3221", "channel_1": {...}}``).
 
     Args:
         config: The ``[metrics]`` section of the settings.
@@ -70,31 +87,29 @@ class MetricsServer:
     def record_reading(self, reading: dict[str, Any]) -> None:
         """Update metrics from a sensor reading dictionary.
 
+        Aceita tanto o formato achatado (um sensor por mensagem) quanto o
+        envelope aninhado emitido pelo ``lna_case.ino``. Para cada sensor
+        identificado, incrementa ``arduino_sensors_readings_total`` e atualiza
+        os gauges correspondentes.
+
         Args:
             reading: Parsed JSON sensor reading as returned by a sensor reader.
         """
-        sensor = reading.get("sensor", "unknown")
-        self._readings_total.labels(sensor=sensor).inc()
+        payloads = list(self._iter_sensor_payloads(reading))
 
-        if sensor == "DHT11":
-            temp = reading.get("temperature_c")
-            hum = reading.get("humidity_pct")
-            if temp is not None:
-                self._temperature.labels(sensor=sensor).set(temp)
-            if hum is not None:
-                self._humidity.labels(sensor=sensor).set(hum)
+        if not payloads:
+            # Mensagem sem grandezas reconhecidas (ex.: status de boot): ainda
+            # contabiliza para nao perder visibilidade do trafego recebido.
+            sensor = self._canonical_sensor(reading.get("sensor", "unknown"))
+            self._readings_total.labels(sensor=sensor).inc()
+            return
 
-        elif sensor == "INA3221":
-            for ch in (1, 2, 3):
-                ch_data = reading.get(f"channel_{ch}")
-                if not ch_data:
-                    continue
-                bus_v = ch_data.get("bus_voltage_v")
-                current = ch_data.get("current_a")
-                if bus_v is not None:
-                    self._bus_voltage.labels(sensor=sensor, channel=str(ch)).set(bus_v)
-                if current is not None:
-                    self._current.labels(sensor=sensor, channel=str(ch)).set(current)
+        for sensor, data in payloads:
+            self._readings_total.labels(sensor=sensor).inc()
+            if sensor == "DHT11":
+                self._record_dht11(sensor, data)
+            elif sensor == "INA3221":
+                self._record_ina3221(sensor, data)
 
     def set_up(self, value: bool) -> None:
         """Set the ``arduino_sensors_up`` gauge.
@@ -107,6 +122,67 @@ class MetricsServer:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _canonical_sensor(name: Any) -> str:
+        """Normaliza o nome do sensor para um dos nomes canonicos conhecidos."""
+        text = str(name).strip()
+        return text.upper() if text.upper() in _KNOWN_SENSORS else text
+
+    @staticmethod
+    def _first_present(data: dict[str, Any], keys: tuple[str, ...]) -> Any:
+        """Devolve o primeiro valor nao nulo entre ``keys`` (aceita ``0.0``)."""
+        for key in keys:
+            value = data.get(key)
+            if value is not None:
+                return value
+        return None
+
+    @classmethod
+    def _iter_sensor_payloads(
+        cls, reading: dict[str, Any]
+    ) -> Iterator[tuple[str, dict[str, Any]]]:
+        """Devolve pares ``(sensor, dados)`` contidos em uma mensagem.
+
+        Reconhece dois formatos:
+
+        * **Aninhado** (envelope do ``lna_case.ino``):
+          ``{"sensor": "INA_CASE", "dht11": {...}, "ina3221": {...}}``. Neste
+          caso o campo ``sensor`` e apenas o rotulo do conjunto e as grandezas
+          ficam nas secoes ``dht11`` e ``ina3221``.
+        * **Achatado**: um sensor por mensagem, com as grandezas no nivel raiz,
+          por exemplo ``{"sensor": "INA3221", "channel_1": {...}}``.
+        """
+        nested = [
+            (canonical, reading[section])
+            for section, canonical in _NESTED_SECTIONS.items()
+            if isinstance(reading.get(section), dict)
+        ]
+        if nested:
+            yield from nested
+            return
+
+        yield cls._canonical_sensor(reading.get("sensor", "unknown")), reading
+
+    def _record_dht11(self, sensor: str, data: dict[str, Any]) -> None:
+        temp = self._first_present(data, _TEMPERATURE_KEYS)
+        hum = self._first_present(data, _HUMIDITY_KEYS)
+        if temp is not None:
+            self._temperature.labels(sensor=sensor).set(temp)
+        if hum is not None:
+            self._humidity.labels(sensor=sensor).set(hum)
+
+    def _record_ina3221(self, sensor: str, data: dict[str, Any]) -> None:
+        for ch in (1, 2, 3):
+            ch_data = data.get(f"channel_{ch}")
+            if not isinstance(ch_data, dict):
+                continue
+            bus_v = ch_data.get("bus_voltage_v")
+            current = ch_data.get("current_a")
+            if bus_v is not None:
+                self._bus_voltage.labels(sensor=sensor, channel=str(ch)).set(bus_v)
+            if current is not None:
+                self._current.labels(sensor=sensor, channel=str(ch)).set(current)
 
     def _setup_metrics(self) -> None:
         self._readings_total = Counter(

@@ -11,9 +11,10 @@ requires-python = ">=3.9"
 license = { text = "MIT" }
 dependencies = [
     "tomli>=2.0; python_version<'3.11'",
+    "asyncssh>=2.14",
     "paramiko>=3.0",
-    "pyzmq>=25.0",
     "prometheus-client>=0.17",
+    "psycopg[binary]>=3.2",
     "pyfirmata2>=2.4",
     "click>=8.0",
 ]
