@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: >-
+  If you use this software, please cite it using the metadata from this file
+  and reference the BINGO Collaboration.
+type: software
+title: "ArduinoSensorsRemote — Arduino and Raspberry Pi sensor acquisition"
+authors:
+  - name: "BINGO Collaboration"
+  - name: "BINGO-PB Team"
+    website: "https://bingotelescope.org"
+repository-code: "https://github.com/BINGO-PB/ArduinoSensorsRemote"
+url: "https://bingotelescope.org"
+abstract: >-
+  Sensor acquisition and telemetry platform using Arduino and Raspberry Pi for bench monitoring, with local recording, Prometheus metrics and PostgreSQL storage.
+keywords:
+  - radio astronomy
+  - cosmology
+  - BINGO telescope
+  - 21cm intensity mapping
+license: MIT
+version: "0.1.0"
+date-released: 2026-12-17
