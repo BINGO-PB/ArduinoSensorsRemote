@@ -120,7 +120,7 @@ class SerialJSONReader:
         o silencio ja superou ``stall_after_s``.
         """
         now = time.monotonic()
-        if now - self._last_reopen_at < self._reopen_cooldown_s:
+        if self._last_reopen_at > 0 and now - self._last_reopen_at < self._reopen_cooldown_s:
             return
         if not force:
             if self._consecutive_errors < self._reopen_after:
